@@ -55,3 +55,16 @@ test("a view has no structure to edit", async () => {
   await screen.findByText("Page 1");
   expect(screen.queryByRole("tab", { name: "Structure" })).toBeNull();
 });
+
+test("a look at the data keeps unsaved changes to the structure", async () => {
+  vi.mocked(Backend.Browse).mockResolvedValue(result("r1", []));
+  vi.mocked(Backend.TableDef).mockResolvedValue({ schema: "public", orig: "users", name: "users", columns: [], primaryKey: [], indexes: [], foreignKeys: [] });
+  renderInApp(<TableTab tab={users} />);
+  const show = (name: string) => fireEvent.mouseDown(screen.getByRole("tab", { name }));
+  expect(Backend.TableDef).not.toHaveBeenCalled();
+  show("Structure");
+  fireEvent.change(await screen.findByLabelText("Table name"), { target: { value: "people" } });
+  show("Data");
+  show("Structure");
+  expect(screen.getByLabelText<HTMLInputElement>("Table name").value).toBe("people");
+});

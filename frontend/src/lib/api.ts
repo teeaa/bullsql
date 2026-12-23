@@ -57,8 +57,6 @@ export const colors: Record<string, string> = {
   pink: "#b5267e",
 };
 
-export const colorOf = (c?: Connection) => (c && colors[c.color]) || "var(--muted-foreground)";
-
 /** Fills an element with the connection's colour, in text that stays readable on it. */
 export function colorFill(c?: Connection): CSSProperties {
   const color = c && colors[c.color];

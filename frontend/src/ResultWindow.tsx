@@ -29,14 +29,14 @@ export function ResultWindow({ params }: { params: URLSearchParams }) {
   );
   return (
     <AppContext value={context}>
-      <div className="flex h-full flex-col">
+      <main className="flex h-full flex-col">
         {result && (
           <Emphasis connection={connections.find((c) => c.id === tab.connectionId)}>
             <QueryTab tab={tab} initial={result} />
           </Emphasis>
         )}
-        {error && <p className="p-4 text-destructive">{error}</p>}
-      </div>
+        {error && <p role="alert" className="p-4 text-destructive">{error}</p>}
+      </main>
       <Toaster position="bottom-center" />
     </AppContext>
   );

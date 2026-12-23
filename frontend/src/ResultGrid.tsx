@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, ArrowUpDown, Braces, Copy, ExternalLink, FileDown } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -49,6 +49,7 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
   const comfortable = useApp().settings.density === "comfortable";
   const rowHeight = comfortable ? 34 : 26;
   const cellPadding = comfortable ? 24 : 20;
+  const id = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const { selected, setSelected, select, range } = useSelection();
   const picked = useSelection(); // columns
@@ -63,8 +64,8 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
     const sample = rows.slice(0, 100);
     return columns.map((c, i) => {
       const values = sample.map((r) => r[i]).filter((v) => v !== null);
-      const longest = Math.max(c.name.length + (sortable ? 6 : 3), 4, ...values.map((v) => v.length));
-      return { width: Math.min(Math.max(longest * 7.4 + cellPadding, 60), 420), number: values.length > 0 && values.every((v) => numeric.test(v)) };
+      const longest = Math.max(c.name.length + (sortable ? 5 : 2), 4, ...values.map((v) => v.length));
+      return { width: Math.min(Math.max(longest * 8 + cellPadding, 60), 420), number: values.length > 0 && values.every((v) => numeric.test(v)) };
     });
   }, [columns, rows, sortable, cellPadding]);
   const width = (i: number) => resized[i] ?? measured[i].width;
@@ -149,17 +150,18 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
+      <div className="@container flex h-9 shrink-0 items-center gap-1 border-b px-2">
         {children}
         <span className="flex-1" />
-        <Button variant="ghost" size="sm" onClick={copy} disabled={rows.length === 0}>
-          <Braces /> Copy {chosen} as JSON
+        {/* Where there is no room, only the icons show. */}
+        <Button variant="ghost" size="sm" title="Copy as JSON" onClick={copy} disabled={rows.length === 0}>
+          <Braces /> <span className="sr-only @xl:not-sr-only">Copy {chosen} as JSON</span>
         </Button>
-        <Button variant="ghost" size="sm" onClick={save}>
-          <FileDown /> Export {chosen || count(rows.length, "row")} as CSV
+        <Button variant="ghost" size="sm" title="Export as CSV" onClick={save}>
+          <FileDown /> <span className="sr-only @xl:not-sr-only">Export {chosen || count(rows.length, "row")} as CSV</span>
         </Button>
-        <Button variant="ghost" size="sm" onClick={openWindow}>
-          <ExternalLink /> Open in new window
+        <Button variant="ghost" size="sm" title="Open in new window" onClick={openWindow}>
+          <ExternalLink /> <span className="sr-only @3xl:not-sr-only">Open in new window</span>
         </Button>
       </div>
       <div
@@ -168,8 +170,9 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
         aria-label={title}
         aria-rowcount={rows.length + 1}
         aria-multiselectable
+        aria-activedescendant={selected.size > 0 ? `${id}-${range.current.head}` : undefined}
         tabIndex={0}
-        className="min-h-0 flex-1 overflow-auto font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
+        className="min-h-0 flex-1 overflow-auto font-mono text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         onKeyDown={onKeyDown}
         onCopy={(e) => {
           if (chosen) {
@@ -178,7 +181,7 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
           }
         }}
       >
-        <div style={{ width: total, height: virtual.getTotalSize() + rowHeight, position: "relative" }}>
+        <div style={{ width: total, minWidth: "100%", height: virtual.getTotalSize() + rowHeight, position: "relative" }}>
           <div role="row" className="sticky top-0 z-10 grid border-b bg-muted font-sans font-medium" style={{ gridTemplateColumns: template, height: rowHeight }}>
             <span role="columnheader" aria-label="Row number" />
             {columns.map((c, i) => {
@@ -191,9 +194,9 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
                   aria-sort={isSorted ? (sort.desc ? "descending" : "ascending") : undefined}
                   aria-selected={picked.selected.has(i)}
                   title={c.type ? `${c.name} (${c.type.toLowerCase()})` : c.name}
-                  className={cn("group/column relative flex items-center border-l", picked.selected.has(i) && "bg-(--sql-number)/30")}
+                  className={cn("group/column relative flex items-center border-l", measured[i].number && "flex-row-reverse", picked.selected.has(i) && "bg-ring/30")}
                 >
-                  <button type="button" className="h-full min-w-0 flex-1 truncate px-2 text-left hover:bg-accent/60" onClick={(e) => pickColumn(i, e)}>
+                  <button type="button" className={cn("h-full min-w-0 flex-1 truncate px-2 hover:bg-accent", measured[i].number ? "text-right" : "text-left")} onClick={(e) => pickColumn(i, e)}>
                     {c.name}
                   </button>
                   {onSort && (
@@ -201,10 +204,10 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
                       type="button"
                       aria-label={`Sort by ${c.name}`}
                       title="Sort"
-                      className={cn("mr-1.5 rounded p-0.5 hover:bg-accent focus-visible:opacity-100", !isSorted && "opacity-0 group-hover/column:opacity-100")}
+                      className={cn("mx-0.5 flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:opacity-100", !isSorted && "opacity-0 group-hover/column:opacity-100")}
                       onClick={() => onSort(c.name)}
                     >
-                      <Arrow className="size-3" />
+                      <Arrow className="size-3.5" />
                     </button>
                   )}
                   <span className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize" onMouseDown={(e) => resize(i, e)} />
@@ -215,11 +218,12 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
           {virtual.getVirtualItems().map(({ index, start }) => (
             <div
               key={index}
+              id={`${id}-${index}`}
               role="row"
               aria-rowindex={index + 2}
               aria-selected={selected.has(index)}
-              className={cn("absolute left-0 grid items-center border-b border-border/60 hover:bg-muted/50", selected.has(index) && "bg-(--sql-number)/20 hover:bg-(--sql-number)/25")}
-              style={{ gridTemplateColumns: template, height: rowHeight, lineHeight: `${rowHeight}px`, top: start + rowHeight, width: total }}
+              className={cn("absolute left-0 grid items-center border-b border-border/60 hover:bg-muted/50", selected.has(index) && "bg-ring/20 hover:bg-ring/25")}
+              style={{ gridTemplateColumns: template, height: rowHeight, lineHeight: `${rowHeight}px`, top: start + rowHeight, width: total, minWidth: "100%" }}
               onClick={(e) => select(index, keys(e))}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -228,12 +232,12 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
                 setMenu({ row: index, text: rows[index][column] ?? null, x: e.clientX, y: e.clientY });
               }}
             >
-              <span className="px-2 text-right text-muted-foreground tabular-nums">{firstRow + index}</span>
+              <span role="rowheader" className="px-2 text-right text-muted-foreground tabular-nums">{firstRow + index}</span>
               {rows[index].map((value, i) => (
                 <span
                   key={i}
                   role="gridcell"
-                  className={cn("truncate border-l border-border/60 px-2", measured[i].number && "text-right", value === null && "text-muted-foreground italic", picked.selected.has(i) && "bg-(--sql-number)/20")}
+                  className={cn("truncate border-l border-border/60 px-2", measured[i].number && "text-right", value === null && "text-muted-foreground italic", picked.selected.has(i) && "bg-ring/20")}
                   onDoubleClick={() => setCell({ name: columns[i].name, text: value })}
                 >
                   {value ?? "NULL"}
@@ -281,7 +285,7 @@ export function ResultGrid({ result, title, onEdit, firstRow = 1, sort, onSort, 
             <DialogTitle>{cell?.name}</DialogTitle>
             <DialogDescription className="sr-only">The full value of this cell</DialogDescription>
           </DialogHeader>
-          <pre className="max-h-[60vh] overflow-auto rounded-md bg-muted p-3 text-xs break-words whitespace-pre-wrap select-text">{cell?.text ?? "NULL"}</pre>
+          <pre className="max-h-[60vh] overflow-auto rounded-md bg-muted p-3 text-[13px] break-words whitespace-pre-wrap select-text">{cell?.text ?? "NULL"}</pre>
           <div>
             <Button variant="outline" size="sm" onClick={() => copyValue(cell!.text)}>
               <Copy /> Copy value

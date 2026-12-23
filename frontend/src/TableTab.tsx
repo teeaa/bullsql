@@ -1,11 +1,10 @@
 import { ChevronLeft, ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApp } from "@/context";
 import { Backend, type Result, type Tab, asResult, errorText, summary } from "@/lib/api";
 import { engines } from "@/lib/engines";
-import { cn } from "@/lib/utils";
 import { ResultGrid } from "@/ResultGrid";
 import { StatusBar } from "@/StatusBar";
 import { TableDesigner } from "@/TableDesigner";
@@ -16,33 +15,32 @@ export function TableTab({ tab }: { tab: Tab }) {
   const table = schemas[tab.connectionId]?.schemas?.find((s) => s.name === tab.schema)?.tables.find((t) => t.name === tab.table);
   const [version, setVersion] = useState(0); // reloads the rows after a change to the table
   const [view, setView] = useState(tab.table ? "data" : "structure");
+  const [designed, setDesigned] = useState(!tab.table); // from then on the designer stays, with the changes not applied yet
   const engine = engines[connection?.engine ?? ""];
   const editable = engine?.designer && !table?.view;
 
   if (!connection) return <p className="p-4 text-muted-foreground">The connection of this tab was deleted.</p>;
   return (
-    <div className="flex h-full flex-col">
+    <Tabs value={view} onValueChange={(next) => (setView(next), next === "structure" && setDesigned(true))} className="h-full gap-0">
       {tab.table && editable && (
-        <div className="flex h-10 shrink-0 items-center gap-3 border-b px-2">
-          <Tabs value={view} onValueChange={setView}>
-            <TabsList className="h-7!">
-              <TabsTrigger value="data">Data</TabsTrigger>
-              <TabsTrigger value="structure">Structure</TabsTrigger>
-            </TabsList>
-          </Tabs>
+        <div className="flex h-10 shrink-0 items-center border-b px-2">
+          <TabsList className="h-7!">
+            <TabsTrigger value="data">Data</TabsTrigger>
+            <TabsTrigger value="structure">Structure</TabsTrigger>
+          </TabsList>
         </div>
       )}
       {tab.table && (
-        <div className={cn("min-h-0 flex-1", view !== "data" && "hidden")}>
+        <TabsContent value="data" forceMount className="min-h-0 data-[state=inactive]:hidden">
           <Data key={`${tab.schema}/${tab.table}/${version}`} tab={tab} paged={!engine.unpaged} />
-        </div>
+        </TabsContent>
       )}
-      {view === "structure" && editable && (
-        <div className="min-h-0 flex-1">
+      {designed && editable && (
+        <TabsContent value="structure" forceMount className="min-h-0 data-[state=inactive]:hidden">
           <TableDesigner key={`${tab.schema}/${tab.table}`} tab={tab} connection={connection} onApplied={() => setVersion((v) => v + 1)} />
-        </div>
+        </TabsContent>
       )}
-    </div>
+    </Tabs>
   );
 }
 
@@ -119,7 +117,7 @@ function Data({ tab, paged }: { tab: Tab; paged: boolean }) {
   if (!result)
     return (
       <p className="flex items-center gap-2 p-4 text-muted-foreground">
-        <LoaderCircle className="size-4 animate-spin" /> Loading {tab.table}
+        <LoaderCircle className="size-4 animate-spin" /> Loading {tab.table}…
       </p>
     );
   return (

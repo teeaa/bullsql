@@ -88,7 +88,7 @@ export function Editor({ engine, schemas, home, font, fontSize, syntaxTheme, wra
         languageSlot.current.of([]), // filled in by the next effect
         syntaxHighlighting(highlight),
         theme,
-        EditorView.contentAttributes.of({ "aria-label": "SQL", spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
+        EditorView.contentAttributes.of({ "aria-label": "SQL", "aria-description": "Press Escape, then Tab, to leave the editor.", spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
         EditorView.domEventHandlers({
           // A right-click moves the cursor to the mouse, unless it is on the selection.
           contextmenu: (e, view) => {

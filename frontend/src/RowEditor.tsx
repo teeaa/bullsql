@@ -72,14 +72,15 @@ export function RowEditor({ resultId, row, fields, onClose, onSaved, onClosed }:
                       autoCorrect="off"
                       autoCapitalize="off"
                       className={cn(
-                        "field-sizing-content max-h-48 min-h-7 w-full rounded-md border border-input bg-transparent px-2 py-1 font-mono text-xs outline-none select-text placeholder:italic focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60",
-                        i in edits && "border-(--sql-number) bg-(--sql-number)/10",
+                        "field-sizing-content max-h-48 min-h-7 w-full rounded-md border border-input bg-transparent px-2 py-1 font-mono text-[13px] outline-none select-text placeholder:italic focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60",
+                        i in edits && "border-ring bg-ring/10",
                       )}
                       placeholder={value === null ? "NULL" : "Empty text"}
                       value={value ?? ""}
                       onChange={(e) => edit(i, e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && commit(e)}
                     />
+                    {i in edits && <p className="truncate text-xs text-muted-foreground">Was: {f.value === null ? "NULL" : f.value || "empty text"}</p>}
                     {f.locked && (
                       <p id={`${id}-${i}-locked`} className="text-xs text-muted-foreground">
                         {f.locked}

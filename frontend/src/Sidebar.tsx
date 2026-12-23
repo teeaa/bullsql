@@ -1,4 +1,4 @@
-import { ArrowUpDown, ChevronRight, Columns3, Database, Ellipsis, Eye, EyeOff, KeyRound, LoaderCircle, Plus, Table2 } from "lucide-react";
+import { ArrowUpDown, ChevronRight, Columns3, Ellipsis, Eye, EyeOff, Folder, KeyRound, LoaderCircle, Plus, Search, TableIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useDeferredValue, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -24,14 +24,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { ColorPicker, ConnectionDialog } from "@/ConnectionDialog";
 import { useApp } from "@/context";
-import { Backend, type Connection, type Schema, type Table, address, colorOf, colors, emphasis, errorText } from "@/lib/api";
+import { Backend, type Connection, type Schema, type Tab, type Table, address, emphasis, errorText } from "@/lib/api";
 import { engines, homeSchema, quoteName } from "@/lib/engines";
 import { cn } from "@/lib/utils";
+import { Mark } from "@/Mark";
 import { type Transfer, TransferDialog } from "@/TransferDialog";
 
 const row = "flex h-6 w-full items-center gap-1 rounded-sm pr-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring";
 
-const sorts = { user: "User defined", created: "Created", used: "Last used" };
+const sorts = { user: "Manual order", created: "Date added", used: "Last used" };
 
 /** Pixels that grow with the spacing setting. */
 const px = (n: number) => `calc(var(--spacing) * ${n / 4})`;
@@ -41,7 +42,7 @@ function Branch({ label, icon, className, depth, open, onToggle, menu, children,
   return (
     <>
       <div className="group relative flex items-center" {...header}>
-        <button type="button" aria-expanded={open} className={cn(row, className)} style={{ paddingLeft: px(depth * 12 + 4) }} onClick={onToggle}>
+        <button type="button" aria-expanded={open} className={cn(row, className)} style={{ paddingLeft: px(depth * 16 + 4) }} onClick={onToggle}>
           <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
           {icon}
           <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -57,11 +58,11 @@ function RowMenu({ label, children }: { label: string; children: ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" data-menu aria-label={`Actions for ${label}`} className="absolute right-1 rounded bg-sidebar p-0.5 opacity-0 outline-none group-hover:opacity-100 hover:bg-accent focus-visible:opacity-100 data-[state=open]:opacity-100">
-          <Ellipsis className="size-3.5" />
+        <button type="button" data-menu aria-label={`Actions for ${label}`} className="absolute right-0 flex size-6 items-center justify-center rounded-md bg-sidebar-accent opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100 data-[state=open]:opacity-100">
+          <Ellipsis className="size-4" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-52">
+      <DropdownMenuContent align="start" className="w-64">
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -69,11 +70,12 @@ function RowMenu({ label, children }: { label: string; children: ReactNode }) {
 }
 
 interface Props {
+  active?: Tab; // the open tab, whose table is highlighted
   onChange: () => Promise<void>;
   onDisconnected: (id: string) => void;
 }
 
-export function Sidebar({ onChange, onDisconnected }: Props) {
+export function Sidebar({ active, onChange, onDisconnected }: Props) {
   const { connections, settings, changeSettings, schemas, loadSchema, openQuery, openTable } = useApp();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [search, setSearch] = useState("");
@@ -135,14 +137,15 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
   const tableRow = (c: Connection, schema: string, t: Table, depth: number) => {
     const key = `${c.id}/${schema}/${t.name}`;
     const columns = open.has(key) ? t.columns : matchingColumns(t);
+    const current = active?.kind === "table" && active.connectionId === c.id && active.schema === schema && active.table === t.name;
     return (
       <div key={key} className="[contain-intrinsic-size:auto_calc(var(--spacing)*6)] [content-visibility:auto]">
         <div className="group relative flex items-center">
-          <button type="button" aria-label={`Columns of ${t.name}`} aria-expanded={open.has(key)} className="absolute z-10 rounded p-0.5 hover:bg-accent" style={{ left: px(depth * 12 + 2) }} onClick={() => toggle(key)}>
+          <button type="button" aria-label={`Columns of ${t.name}`} aria-expanded={open.has(key)} className="absolute z-10 flex h-6 w-5 items-center justify-center rounded-sm hover:bg-muted" style={{ left: px(depth * 16 + 1) }} onClick={() => toggle(key)}>
             <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open.has(key) && "rotate-90")} />
           </button>
-          <button type="button" className={row} style={{ paddingLeft: px(depth * 12 + 22) }} title={t.name} onClick={() => openTable(c.id, schema, t.name)}>
-            {t.view ? <Eye className="size-3.5 shrink-0 text-muted-foreground" /> : <Table2 className="size-3.5 shrink-0 text-muted-foreground" />}
+          <button type="button" aria-current={current || undefined} className={cn(row, current && "bg-sidebar-accent font-medium")} style={{ paddingLeft: px(depth * 16 + 22) }} title={t.name} onClick={() => openTable(c.id, schema, t.name)}>
+            {t.view ? <Eye aria-label="View" className="size-4 shrink-0 text-muted-foreground" /> : <TableIcon className="size-4 shrink-0 text-muted-foreground" />}
             <span className="truncate">{t.name}</span>
           </button>
           <RowMenu label={t.name}>
@@ -162,7 +165,7 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
           </RowMenu>
         </div>
         {columns.map((col) => (
-          <div key={col.name} className="flex h-6 items-center gap-1.5 truncate pr-2 text-xs" style={{ paddingLeft: px(depth * 12 + 40) }} title={`${col.name} ${col.type}`}>
+          <div key={col.name} className="flex h-6 items-center gap-1.5 truncate pr-2 text-xs" style={{ paddingLeft: px(depth * 16 + 42) }} title={`${col.name} ${col.type}`}>
             <span className="truncate select-text">{col.name}</span>
             {col.pk && <KeyRound aria-label="Primary key" className="size-3 shrink-0 text-muted-foreground" />}
             <span className="truncate text-muted-foreground">{col.type}</span>
@@ -177,7 +180,7 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
     if (state?.status === "error")
       return (
         <div className="py-1 pr-2 pl-6 text-xs">
-          <p className="break-words text-destructive select-text">{state.error}</p>
+          <p role="alert" className="break-words text-destructive select-text">{state.error}</p>
           <Button variant="link" size="xs" className="px-0" onClick={() => loadSchema(c.id)}>
             Try again
           </Button>
@@ -195,8 +198,8 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
         // A single schema is open from the start, so its key means "closed".
         const isOpen = !!filter || open.has(key) !== (found.length === 1);
         return (
-          <Branch key={key} depth={1} open={isOpen} onToggle={() => toggle(key)} label={s.name} icon={<Database className="size-3.5 shrink-0 text-muted-foreground" />}>
-            {s.tables.length > 0 ? s.tables.map((t) => tableRow(c, s.name, t, 2)) : <p className="py-1 pl-10 text-xs text-muted-foreground">No tables yet</p>}
+          <Branch key={key} depth={1} open={isOpen} onToggle={() => toggle(key)} label={s.name} icon={<Folder className="size-4 shrink-0 text-muted-foreground" />}>
+            {s.tables.length > 0 ? s.tables.map((t) => tableRow(c, s.name, t, 2)) : <p className="py-1 pl-14 text-xs text-muted-foreground">No tables yet</p>}
           </Branch>
         );
       });
@@ -207,14 +210,13 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
       <section
         key={c.id}
         aria-label={c.name}
-        className={cn("mb-1 rounded-sm", comfortable ? "pl-2" : emphasis(c) ? "border-l-8" : "border-l-4", drag?.id === c.id && "opacity-50", drag?.over === c.id && drag.id !== c.id && (drag.after ? "shadow-[0_2px_var(--ring)]" : "shadow-[0_-2px_var(--ring)]"))}
+        className={cn("mb-0.5", drag?.id === c.id && "opacity-50", drag?.over === c.id && drag.id !== c.id && (drag.after ? "shadow-[0_2px_var(--ring)]" : "shadow-[0_-2px_var(--ring)]"))}
         onDragOver={(e) => {
           if (!drag || !group.some((other) => other.c.id === drag.id)) return;
           const box = e.currentTarget.getBoundingClientRect();
           const after = e.clientY > box.top + box.height / 2;
           if (drag.over !== c.id || drag.after !== after) setDrag({ ...drag, over: c.id, after });
         }}
-        style={comfortable ? undefined : { borderLeftColor: colorOf(c), background: colors[c.color] && `color-mix(in oklab, ${colors[c.color]} 12%, transparent)` }}
         onContextMenu={(e) => {
           // Right-click opens the same menu as the button in the row.
           const button = (e.target as Element).closest(".group")?.querySelector("[data-menu]");
@@ -234,17 +236,17 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
           }}
           onDragEnd={() => setDrag(null)}
           onToggle={() => toggleConnection(c)}
-          icon={comfortable && <span aria-hidden className={cn("absolute inset-y-1 -left-2 rounded-full", emphasis(c) ? "w-2" : "w-1")} style={{ background: colorOf(c) }} />}
+          icon={<Mark connection={c} />}
           className={cn(comfortable && "h-auto py-1")}
           label={
             comfortable ? (
               <span className="flex items-center gap-2">
                 <span className="grid min-w-0 flex-1 justify-items-start">
-                  <span className={cn("max-w-full truncate text-sm", emphasis(c) && "rounded-sm px-1.5")} style={emphasis(c)}>{c.name}</span>
+                  <span className={cn("max-w-full truncate font-medium", emphasis(c) && "rounded-sm px-1.5")} style={emphasis(c)}>{c.name}</span>
                   <span className="max-w-full truncate text-xs text-muted-foreground">{address(c)}</span>
                 </span>
                 {/* Makes room for the menu button, which shows in the same place. */}
-                <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground group-hover:invisible group-has-[[data-menu]:focus-visible]:invisible group-has-[[data-menu][data-state=open]]:invisible" title={engines[c.engine]?.label}>
+                <span className="pr-1 text-xs text-muted-foreground group-hover:invisible group-has-[[data-menu]:focus-visible]:invisible group-has-[[data-menu][data-state=open]]:invisible" title={engines[c.engine]?.label}>
                   {engines[c.engine]?.short}
                 </span>
               </span>
@@ -302,7 +304,10 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
   return (
     <aside className="flex h-full flex-col bg-sidebar">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b pr-1 pl-2">
-        <Input aria-label={byColumn ? "Filter tables and columns" : "Filter tables"} placeholder={byColumn ? "Filter tables and columns" : "Filter tables"} className="h-7 border-none bg-transparent px-1 text-[13px] text-ellipsis shadow-none md:text-[13px]" value={search} onChange={(e) => filterBy(e.target.value)} />
+        <div className="relative mr-1 min-w-0 flex-1">
+          <Search aria-hidden className="absolute inset-y-0 left-2 my-auto size-3.5 text-muted-foreground" />
+          <Input aria-label={byColumn ? "Filter tables and columns" : "Filter tables"} placeholder={byColumn ? "Filter tables and columns" : "Filter tables"} className="h-7 bg-background pl-7 text-ellipsis" value={search} onChange={(e) => filterBy(e.target.value)} onKeyDown={(e) => e.key === "Escape" && filterBy("")} />
+        </div>
         <Button variant={byColumn ? "secondary" : "ghost"} size="icon-sm" aria-label="Also match columns" title="Also match columns" aria-pressed={byColumn} onClick={() => setByColumn(!byColumn)}>
           <Columns3 />
         </Button>
@@ -338,14 +343,14 @@ export function Sidebar({ onChange, onDisconnected }: Props) {
       >
         {rows(visible)}
         {connections.some((c) => c.hidden) && (
-          <Branch depth={0} open={showHidden} onToggle={() => toggle("hidden")} label="Hidden connections" icon={<EyeOff className="size-3.5 shrink-0 text-muted-foreground" />} className="text-muted-foreground">
+          <Branch depth={0} open={showHidden} onToggle={() => toggle("hidden")} label="Hidden connections" icon={<EyeOff className="size-4 shrink-0 text-muted-foreground" />} className="text-muted-foreground">
             {rows(hidden)}
           </Branch>
         )}
-        {filter && connections.length > 0 && visible.length === 0 && !(showHidden && hidden.length > 0) && <p className="p-3 text-center text-muted-foreground">{byColumn ? "No matching tables or columns" : "No matching tables"}</p>}
+        {filter && connections.length > 0 && visible.length === 0 && !(showHidden && hidden.length > 0) && <p role="status" className="p-3 text-center text-muted-foreground">{byColumn ? "No matching tables or columns" : "No matching tables"}</p>}
         {connections.length === 0 && (
           <div className="p-3 text-center">
-            <p className="mb-3 text-muted-foreground">No saved connections</p>
+            <p className="mb-3 text-muted-foreground">Your databases appear here.</p>
             <Button variant="outline" size="sm" onClick={() => setEditing({})}>
               <Plus /> Add connection
             </Button>

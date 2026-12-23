@@ -55,3 +55,21 @@ test("opening the same table twice shows its tab again", async () => {
   fireEvent.click(screen.getByTitle("users"));
   expect(tabs()).toEqual(["Query 1", "Query 2", "Mine", "users*", "orders"]);
 });
+
+test("arrows move between tabs without opening them, and Delete closes one", async () => {
+  render(<App />);
+  await waitFor(() => expect(tabs()).toHaveLength(3));
+  const tab = (name: string) => screen.getByRole("tab", { name });
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  expect([tab("Query 1").tabIndex, tab("Query 2").tabIndex]).toEqual([-1, 0]);
+  tab("Query 2").focus();
+  press("ArrowRight");
+  press("ArrowRight"); // around the end
+  expect(document.activeElement).toBe(tab("Query 1"));
+  press("ArrowLeft");
+  expect(document.activeElement).toBe(tab("Mine"));
+  expect(tabs()).toEqual(["Query 1", "Query 2*", "Mine"]);
+  press("Delete");
+  expect(tabs()).toEqual(["Query 1", "Query 2*"]);
+  expect(document.activeElement).toBe(tab("Query 2"));
+});

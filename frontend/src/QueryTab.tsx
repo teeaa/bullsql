@@ -11,12 +11,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useApp } from "@/context";
 import { Editor } from "@/Editor";
 import { formatCase, formatQuery } from "@/format";
-import { Backend, type Result, type Tab, asResult, colorOf, count, errorText, nextName, rowLimits, summary } from "@/lib/api";
+import { Backend, type Result, type Tab, asResult, colorFill, count, errorText, nextName, rowLimits, summary } from "@/lib/api";
 import { engines, homeSchema } from "@/lib/engines";
 import { cn } from "@/lib/utils";
+import { Mark } from "@/Mark";
 import { RenameInput } from "@/RenameInput";
 import { ResultGrid } from "@/ResultGrid";
 import { type Message, StatusBar } from "@/StatusBar";
+import { tabKeys } from "@/tabKeys";
 
 interface Pane {
   key: string;
@@ -32,6 +34,7 @@ interface Question {
 }
 
 const mac = navigator.userAgent.includes("Mac");
+const runKeys = mac ? "⌘↩" : "Ctrl+Enter";
 const longRun = 10_000; // ms; the settings dialog mentions it
 const changesSchema = /^\s*(create|alter|drop|rename)\b/i;
 const newPane = (panes: Pane[], more: Partial<Pane> = {}): Pane => ({ key: crypto.randomUUID(), label: nextName("Result", panes.map((p) => p.label)), messages: [], ...more });
@@ -181,17 +184,20 @@ export function QueryTab({ tab, initial }: { tab: Tab; initial?: Result }) {
   };
 
   const shown = panes.find((p) => p.key === active) ?? panes[0];
+  const paneId = `result-${tab.id}`;
+  const { background, color } = colorFill(connection);
 
   return (
     <div className="flex h-full flex-col" style={{ "--custom-contextmenu-data": menuData } as CSSProperties}>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">
         {progress ? (
-          <Button size="sm" variant="destructive" onClick={cancel}>
+          <Button size="sm" variant="outline" onClick={cancel}>
             <Square /> Cancel
           </Button>
         ) : (
-          <div className="flex">
-            <Button size="sm" className="rounded-r-none" onClick={() => run(false)} title={mac ? "⌘↩" : "Ctrl+Enter"}>
+          // The button has the colour of the database it is about to touch.
+          <div className="flex" style={{ "--primary": background, "--primary-foreground": color } as CSSProperties}>
+            <Button size="sm" className="rounded-r-none" onClick={() => run(false)} title={runKeys}>
               <Play /> Run
             </Button>
             <DropdownMenu>
@@ -202,7 +208,7 @@ export function QueryTab({ tab, initial }: { tab: Tab; initial?: Result }) {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-72">
                 <DropdownMenuItem onSelect={() => run(false)}>
-                  Run selection or current query <DropdownMenuShortcut>{mac ? "⌘↩" : "Ctrl+Enter"}</DropdownMenuShortcut>
+                  Run selection or current query <DropdownMenuShortcut>{runKeys}</DropdownMenuShortcut>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => run(true)}>
                   Run all queries <DropdownMenuShortcut>{mac ? "⇧⌘↩" : "Ctrl+Shift+Enter"}</DropdownMenuShortcut>
@@ -213,7 +219,7 @@ export function QueryTab({ tab, initial }: { tab: Tab; initial?: Result }) {
         )}
         <Select value={tab.connectionId} onValueChange={(connectionId) => updateTab(tab.id, { connectionId })} disabled={progress !== null}>
           <SelectTrigger size="sm" aria-label="Connection" className="max-w-56">
-            <span className="size-2.5 shrink-0 rounded-full" style={{ background: colorOf(connection) }} />
+            <Mark connection={connection} />
             <SelectValue placeholder="Choose a connection" />
           </SelectTrigger>
           <SelectContent>
@@ -264,13 +270,13 @@ export function QueryTab({ tab, initial }: { tab: Tab; initial?: Result }) {
             onRun={run}
           />
         </ResizablePanel>
-        <ResizableHandle />
+        <ResizableHandle aria-label="Resize the results" />
         <ResizablePanel minSize={80}>
           <div className="flex h-full flex-col">
-            <div className="flex h-8 shrink-0 items-center border-b bg-sidebar">
-              <div role="tablist" aria-label="Results" className="flex h-full min-w-0 items-center overflow-x-auto [scrollbar-width:none]">
+            <div className="flex h-9 shrink-0 items-center border-b bg-sidebar">
+              <div role="tablist" aria-label="Results" onKeyDown={tabKeys} className="flex h-full min-w-0 items-center overflow-x-auto [scrollbar-width:none]">
                 {panes.map((pane) => (
-                  <div key={pane.key} className="flex h-full shrink-0 items-center">
+                  <div key={pane.key} role="presentation" className="flex h-full shrink-0 items-center">
                     {renaming === pane.key ? (
                       <RenameInput
                         name={pane.label}
@@ -286,6 +292,8 @@ export function QueryTab({ tab, initial }: { tab: Tab; initial?: Result }) {
                         type="button"
                         role="tab"
                         aria-selected={shown === pane}
+                        aria-controls={shown === pane ? paneId : undefined}
+                        tabIndex={shown === pane ? 0 : -1}
                         title={[pane.result?.statement, "Double-click to rename"].filter(Boolean).join("\n\n")}
                         className={cn(
                           "flex h-full max-w-56 items-center px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
@@ -299,8 +307,8 @@ export function QueryTab({ tab, initial }: { tab: Tab; initial?: Result }) {
                       </button>
                     )}
                     {panes.length > 1 && (
-                      <button type="button" aria-label={`Close ${pane.label}`} disabled={progress !== null} className="mr-1 rounded p-0.5 hover:bg-accent disabled:opacity-50" onClick={() => closePane(pane)}>
-                        <X className="size-3" />
+                      <button type="button" aria-label={`Close ${pane.label}`} disabled={progress !== null} tabIndex={shown === pane ? 0 : -1} className="mr-1 flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50" onClick={() => closePane(pane)}>
+                        <X className="size-3.5" />
                       </button>
                     )}
                   </div>
@@ -310,32 +318,35 @@ export function QueryTab({ tab, initial }: { tab: Tab; initial?: Result }) {
                 <Plus />
               </Button>
             </div>
-            <div className="min-h-0 flex-1">
-              {shown.result ? (
-                <ResultGrid key={shown.result.id} result={shown.result} title={`${tab.title} ${shown.label}`} onEdit={(result) => change(shown.key, () => ({ result }))} />
-              ) : (
-                !progress && <p className="flex h-full items-center justify-center text-muted-foreground">{shown.messages.length > 0 ? "No rows to show" : "Results appear here"}</p>
+            <div role="tabpanel" id={paneId} aria-label={shown.label} className="flex min-h-0 flex-1 flex-col">
+              {shown.result && (
+                <div className="min-h-0 flex-1">
+                  <ResultGrid key={shown.result.id} result={shown.result} title={`${tab.title} ${shown.label}`} onEdit={(result) => change(shown.key, () => ({ result }))} />
+                </div>
               )}
+              {!shown.result && !progress && shown.messages.length === 0 && <p className="m-auto text-muted-foreground">Press {runKeys} to run the query under the cursor.</p>}
+              <StatusBar messages={shown.messages} fill={!shown.result} />
             </div>
-            <StatusBar messages={shown.messages} />
           </div>
         </ResizablePanel>
       </ResizablePanelGroup>
       {question && (
         <AlertDialog open onOpenChange={(open) => !open && question.answer(false)}>
-          <AlertDialogContent onCloseAutoFocus={() => editor.current?.focus()}>
+          <AlertDialogContent className="data-[size=default]:sm:max-w-md" onCloseAutoFocus={() => editor.current?.focus()}>
             <AlertDialogHeader>
               <AlertDialogTitle>Run this on “{connection?.name}”?</AlertDialogTitle>
-              <AlertDialogDescription>You can turn this warning off in Settings.</AlertDialogDescription>
             </AlertDialogHeader>
-            <ul className="grid max-h-64 gap-3 overflow-auto">
-              {question.risky.map(({ text, risk }, i) => (
-                <li key={i} className="grid gap-1">
-                  <p className="font-medium text-destructive">{risk}</p>
-                  <pre className="max-h-32 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap select-text">{text}</pre>
-                </li>
-              ))}
-            </ul>
+            <AlertDialogDescription asChild>
+              <ul className="grid max-h-64 gap-3 overflow-auto">
+                {question.risky.map(({ text, risk }, i) => (
+                  <li key={i} className="grid gap-1">
+                    <p className="font-medium text-destructive">{risk}</p>
+                    <pre className="max-h-32 overflow-auto rounded-md bg-muted p-2 text-[13px] whitespace-pre-wrap text-foreground select-text">{text}</pre>
+                  </li>
+                ))}
+              </ul>
+            </AlertDialogDescription>
+            <p className="text-xs text-muted-foreground">You can turn this warning off in Settings.</p>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction variant="destructive" onClick={() => question.answer(true)}>

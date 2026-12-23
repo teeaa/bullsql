@@ -17,6 +17,7 @@ vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, remo
 Object.defineProperty(HTMLElement.prototype, "clientHeight", { value: 600 });
 Object.defineProperty(HTMLElement.prototype, "clientWidth", { value: 800 });
 Element.prototype.scrollTo = () => {};
+Element.prototype.scrollIntoView = (() => Promise.resolve()) as never; // as in newer browsers, so an effect must not return it
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 
 export const connection: Connection = { id: "c1", name: "prod", engine: "postgres", color: "", emphasize: false, hidden: false, host: "db", port: 5432, user: "ann", database: "shop", tls: "prefer", file: "", profile: "", region: "", endpoint: "", created: 1, lastUsed: 0 };

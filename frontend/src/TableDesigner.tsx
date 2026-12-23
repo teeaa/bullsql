@@ -1,4 +1,4 @@
-import { Lock, Plus, Trash2 } from "lucide-react";
+import { LoaderCircle, Lock, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -46,18 +46,18 @@ function ColumnPicker({ label, options, value, onChange }: { label: string; opti
 
 function Section({ title, onAdd, add, children }: { title: string; onAdd: () => void; add: string; children: ReactNode }) {
   return (
-    <section className="mt-6">
-      <h2 className="mb-2 text-sm font-semibold">{title}</h2>
+    <section className="mt-8">
+      <h2 className="mb-2 text-base font-semibold">{title}</h2>
       {children}
-      <Button variant="ghost" size="sm" className="mt-1" onClick={onAdd}>
+      <Button variant="outline" size="sm" className="mt-2" onClick={onAdd}>
         <Plus /> {add}
       </Button>
     </section>
   );
 }
 
-const th = "px-1 pb-1 text-left text-xs font-medium text-muted-foreground";
-const td = "px-1 py-0.5";
+const th = "pr-2 pb-1 text-left text-xs font-medium text-muted-foreground";
+const td = "py-0.5 pr-2";
 
 export function TableDesigner({ tab, connection, onApplied }: { tab: Tab; connection: Connection; onApplied: () => void }) {
   const { schemas, loadSchema, openQuery, updateTab } = useApp();
@@ -92,7 +92,11 @@ export function TableDesigner({ tab, connection, onApplied }: { tab: Tab; connec
           Try again
         </Button>
       </div>
-    ) : null;
+    ) : (
+      <p className="flex items-center gap-2 p-4 text-muted-foreground">
+        <LoaderCircle className="size-4 animate-spin" /> Loading the structure…
+      </p>
+    );
 
   const names = def.columns.map((c) => c.name).filter(Boolean);
   const allTables = schemas[connection.id]?.schemas ?? [];
@@ -163,7 +167,7 @@ export function TableDesigner({ tab, connection, onApplied }: { tab: Tab; connec
                 <th className={th}>Nullable</th>
                 <th className={th}>Primary key</th>
                 <th className={th}>Auto-increment</th>
-                <th />
+                <td />
               </tr>
             </thead>
             <tbody>
@@ -176,10 +180,10 @@ export function TableDesigner({ tab, connection, onApplied }: { tab: Tab; connec
                       <Input aria-label="Column name" className="h-7" autoCorrect="off" spellCheck={false} value={c.name} onChange={(e) => setColumn(i, { name: e.target.value })} />
                     </td>
                     <td className={td}>
-                      <Input aria-label={`Type of ${label}`} className="h-7 font-mono text-xs md:text-xs" list={ids.types} autoCorrect="off" spellCheck={false} disabled={locked} value={c.type} onChange={(e) => setColumn(i, { type: e.target.value })} />
+                      <Input aria-label={`Type of ${label}`} className="h-7 font-mono text-[13px] md:text-[13px]" list={ids.types} autoCorrect="off" spellCheck={false} disabled={locked} value={c.type} onChange={(e) => setColumn(i, { type: e.target.value })} />
                     </td>
                     <td className={td}>
-                      <Input aria-label={`Default of ${label}`} className="h-7 font-mono text-xs md:text-xs" autoCorrect="off" spellCheck={false} disabled={locked} value={c.default} onChange={(e) => setColumn(i, { default: e.target.value })} />
+                      <Input aria-label={`Default of ${label}`} className="h-7 font-mono text-[13px] md:text-[13px]" autoCorrect="off" spellCheck={false} disabled={locked} value={c.default} onChange={(e) => setColumn(i, { default: e.target.value })} />
                     </td>
                     <td className={td}>
                       <Checkbox aria-label={`${label} is nullable`} disabled={locked || c.autoInc} checked={c.nullable && !c.autoInc} onCheckedChange={(on) => setColumn(i, { nullable: on === true })} />
@@ -221,7 +225,7 @@ export function TableDesigner({ tab, connection, onApplied }: { tab: Tab; connec
                   <th className={th}>Name</th>
                   <th className={th}>Columns</th>
                   <th className={`${th} w-20`}>Unique</th>
-                  <th className="w-10" />
+                  <td className="w-10" />
                 </tr>
               </thead>
               <tbody>
@@ -268,7 +272,7 @@ export function TableDesigner({ tab, connection, onApplied }: { tab: Tab; connec
                   <th className={th}>Referenced columns</th>
                   <th className={th}>When deleted</th>
                   <th className={th}>When updated</th>
-                  <th className="w-10" />
+                  <td className="w-10" />
                 </tr>
               </thead>
               <tbody>
@@ -344,7 +348,7 @@ export function TableDesigner({ tab, connection, onApplied }: { tab: Tab; connec
               This permanently deletes the data in {plan.dropped.length === 1 ? "column" : "columns"} {plan.dropped.join(", ")}.
             </p>
           )}
-          <pre className="max-h-[45vh] overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap select-text">{script}</pre>
+          <pre className="max-h-[45vh] overflow-auto rounded-md bg-muted p-3 text-[13px] whitespace-pre-wrap select-text">{script}</pre>
           {plan?.error && (
             <p role="alert" className="whitespace-pre-wrap text-destructive select-text">
               {plan.error}

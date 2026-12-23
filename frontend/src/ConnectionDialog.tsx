@@ -1,4 +1,5 @@
 import { Check, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { RadioGroup } from "radix-ui";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -10,30 +11,26 @@ import { Backend, type Connection, colors, defaultName, errorText } from "@/lib/
 import { engines } from "@/lib/engines";
 import { cn } from "@/lib/utils";
 
+const none = "No colour"; // radio buttons need a value
+
 type Look = Pick<Connection, "color" | "emphasize">;
 
 export function ColorPicker({ value, onChange }: { value: Look; onChange: (change: Partial<Look>) => void }) {
   return (
     <div className="grid gap-2">
-      <div role="radiogroup" aria-label="Colour" className="flex gap-1">
-        {["", ...Object.keys(colors)].map((name) => (
-          <button
-            key={name}
-            type="button"
-            role="radio"
-            aria-checked={value.color === name}
-            aria-label={name || "No colour"}
-            title={name || "No colour"}
-            className="flex size-4.5 items-center justify-center rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            style={{ background: colors[name], color: name === "yellow" ? "#1c1c1c" : name && "#fff" }}
-            onClick={() => onChange({ color: name })}
-          >
-            {value.color === name && <Check className="size-3" />}
-          </button>
+      <RadioGroup.Root aria-label="Colour" orientation="horizontal" value={value.color || none} onValueChange={(name) => onChange({ color: name === none ? "" : name })} className="-ml-0.5 flex gap-0.5">
+        {[none, ...Object.keys(colors)].map((name) => (
+          <RadioGroup.Item key={name} value={name} aria-label={name} title={name} className="flex size-6 items-center justify-center rounded-full focus-visible:outline-offset-0">
+            <span className="flex size-4.5 items-center justify-center rounded-full border border-input" style={{ background: colors[name], color: name === "yellow" ? "#1c1c1c" : colors[name] && "#fff" }}>
+              <RadioGroup.Indicator>
+                <Check className="size-3" strokeWidth={3} />
+              </RadioGroup.Indicator>
+            </span>
+          </RadioGroup.Item>
         ))}
-      </div>
-      <Label className="font-normal" title="Frames the window in this colour, for example to stand out as production">
-        <Checkbox disabled={!value.color} checked={value.emphasize && !!value.color} onCheckedChange={(on) => onChange({ emphasize: on === true })} /> Emphasise
+      </RadioGroup.Root>
+      <Label className="font-normal">
+        <Checkbox disabled={!value.color} checked={value.emphasize && !!value.color} onCheckedChange={(on) => onChange({ emphasize: on === true })} /> Emphasise with a frame and banner
       </Label>
     </div>
   );
@@ -137,7 +134,7 @@ export function ConnectionDialog({ initial, onClose, onSaved }: Props) {
         <form onSubmit={save} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>{c.id ? "Edit connection" : "Add connection"}</DialogTitle>
-            <DialogDescription>{form === "file" ? "Opens a database file on this computer." : "Secrets are stored in your system keychain."}</DialogDescription>
+            <DialogDescription>{form === "file" ? "Opens a database file on this computer." : "Passwords and keys stay in your system keychain."}</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Database type" className="col-span-2">
@@ -157,8 +154,8 @@ export function ConnectionDialog({ initial, onClose, onSaved }: Props) {
               )}
             </Field>
             {text("name", "Name", { placeholder: defaultName(c), autoFocus: true }, "col-span-2")}
-            <div className="col-span-2 flex items-start gap-3">
-              <span className="font-medium">Colour</span>
+            <div className="col-span-2 grid gap-1.5">
+              <span aria-hidden className="leading-none font-medium">Colour</span>
               <ColorPicker value={c} onChange={set} />
             </div>
             {form === "server" && (
@@ -210,7 +207,7 @@ export function ConnectionDialog({ initial, onClose, onSaved }: Props) {
             )}
           </div>
           {message.text && (
-            <p role="status" className={cn("max-h-32 overflow-auto text-sm break-words whitespace-pre-wrap select-text", message.ok ? "text-(--sql-string)" : "text-destructive")}>
+            <p role="status" className={cn("max-h-32 overflow-auto text-sm break-words whitespace-pre-wrap select-text", message.ok ? "text-success" : "text-destructive")}>
               {message.text}
             </p>
           )}

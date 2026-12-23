@@ -18,8 +18,8 @@ export function About() {
     <main className="flex h-full flex-col items-center justify-center gap-1 text-center select-text">
       <img src={icon} alt="" className="size-40" draggable={false} />
       <h1 className="text-lg font-semibold">BullSQL</h1>
-      <p>GUI Database query editor/manager</p>
-      <p className="text-muted-foreground">version {version}</p>
+      <p>A desktop client for your databases</p>
+      <p className="text-muted-foreground">Version {version}</p>
       <a
         href={home}
         className="mt-4 rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
