@@ -72,8 +72,9 @@ type sqlSession struct {
 	mu sync.Mutex
 
 	conn        *sql.Conn
-	id          int64 // MySQL connection id, for KILL QUERY; 0 until it is known
-	selectLimit int   // what MySQL's SQL_SELECT_LIMIT is set to
+	id          int64  // MySQL connection id, for KILL QUERY; 0 until it is known
+	selectLimit int    // what MySQL's SQL_SELECT_LIMIT is set to
+	notice      string // what stream wants to say about the last statement
 	used        time.Time
 }
 
@@ -124,7 +125,8 @@ func (s *sqlSession) Run(ctx context.Context, stmt string, limit int) (*Result, 
 	if err != nil {
 		return nil, err
 	}
-	r := &Result{Statement: stmt, Columns: []Column{}, Notice: notice}
+	s.notice = ""
+	r := &Result{Statement: stmt, Columns: []Column{}}
 	r.Affected, err = s.stream(ctx, stmt, limit,
 		func(cols []Column) error { r.Columns = cols; return nil },
 		func(row []any) error {
@@ -137,6 +139,7 @@ func (s *sqlSession) Run(ctx context.Context, stmt string, limit int) (*Result, 
 		})
 	s.used = time.Now()
 	r.DurationMS = time.Since(started).Milliseconds()
+	r.Notice = strings.TrimSpace(notice + "\n" + s.notice)
 	if err == nil {
 		if ctx.Err() != nil {
 			r.Notice = "This finished before the cancel reached the server."

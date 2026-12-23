@@ -72,7 +72,7 @@ func TestDesigner(t *testing.T) {
 				t.Fatalf("%v\n%s", err, strings.Join(plan, ";\n"))
 			}
 		}
-		idType := map[string]string{Postgres: "integer", MySQL: "int", SQLite: "INTEGER"}[c.engine]
+		idType := map[string]string{Postgres: "integer", MySQL: "int", SQLite: "INTEGER", SQLServer: "int"}[c.engine]
 		create(TableDef{Name: "team", Columns: []ColumnDef{{Name: "id", Type: idType}}, PrimaryKey: []string{"id"}})
 		create(TableDef{Name: "person", PrimaryKey: []string{"id"},
 			Columns:     []ColumnDef{{Name: "id", Type: idType, AutoInc: true}, {Name: "a", Type: "varchar(20)", Default: "'it''s'"}, {Name: "b", Type: "varchar(20)", Nullable: true}, {Name: "team", Type: idType, Nullable: true}},
@@ -136,7 +136,7 @@ func TestDesigner(t *testing.T) {
 
 		def = change(t, c, "people", func(d *TableDef) {
 			d.PrimaryKey = []string{"a"}
-			column(d, "id").AutoInc = false
+			column(d, "id").AutoInc = c.engine == SQLServer // which cannot turn it off
 			column(d, "a").Nullable = false
 		})
 		if !reflect.DeepEqual(def.PrimaryKey, []string{"a"}) {

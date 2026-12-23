@@ -37,6 +37,16 @@ func TestSplit(t *testing.T) {
 		{"sqlite trigger", SQLite, "create temp trigger t after insert on a begin select case when 1 then 2 end; delete from b; end; select 1", []string{"create temp trigger t after insert on a begin select case when 1 then 2 end; delete from b; end", "select 1"}},
 		{"sqlite identifiers", SQLite, "select [a;b], `c;d`; select 2", []string{"select [a;b], `c;d`", "select 2"}},
 		{"invalid utf8 is kept", SQLite, "select '\xff;'; select 2", []string{"select '\xff;'", "select 2"}},
+		{"go", SQLServer, "select 1\nGO\n\n go -- done\r\nselect 2 -- x\ngo\r\nselect 'a\ngo\n', 1 as going\nGo", []string{"select 1", "-- done\r\nselect 2 -- x", "select 'a\ngo\n', 1 as going"}},
+		{"go with a count is not skipped", SQLServer, "select 1;\nGO 5", []string{"select 1", "GO 5"}},
+		{"go elsewhere", Postgres, "select 1\ngo\n", []string{"select 1\ngo"}},
+		{"doubled bracket", SQLServer, "select [a]];b], [c]; select 2", []string{"select [a]];b], [c]", "select 2"}},
+		{"backslash is literal in T-SQL", SQLServer, `select N'a\'; select 2`, []string{`select N'a\'`, "select 2"}},
+		{"variables last until go", SQLServer, "select 0; set nocount on declare @x int = 1; select @x;\ngo\nselect 2", []string{"select 0", "set nocount on declare @x int = 1; select @x;", "select 2"}},
+		{"module", SQLServer, "create or alter proc p as select 1; select 2;\ngo\nalter table t add x int; select 3", []string{"create or alter proc p as select 1; select 2;", "alter table t add x int", "select 3"}},
+		{"blocks and transactions", SQLServer, "begin tran; select 1; commit; begin transaction; if 1 = 1 begin select 1; end; select 2", []string{"begin tran", "select 1", "commit", "begin transaction", "if 1 = 1 begin select 1; end; select 2"}},
+		{"begin alone", SQLServer, "print 1 begin; select 1; end", []string{"print 1 begin; select 1; end"}},
+		{"drop if exists", SQLServer, "drop table if exists t; select 1", []string{"drop table if exists t", "select 1"}},
 		{"unterminated", Postgres, "select 'abc; select 2", []string{"select 'abc; select 2"}},
 	} {
 		if got := texts(Split(tc.engine, tc.in)); !reflect.DeepEqual(got, tc.want) {

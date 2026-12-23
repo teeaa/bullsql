@@ -21,6 +21,14 @@ services:
     ports: ["127.0.0.1:33079:3306"]
     volumes: ["./docker/mysql.sql:/docker-entrypoint-initdb.d/sample.sql:ro"]
     healthcheck: { test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], interval: 1s, retries: 90 }
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64 # the only one there is
+    user: root # as mssql it may not create /.system, and stops
+    environment: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "Only-for-setup-1" }
+    ports: ["127.0.0.1:14339:1433"]
+    volumes: ["./docker/sqlserver.sql:/mssql-server-setup-scripts.d/sample.sql:ro"]
+    healthcheck: { test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-S", "127.0.0.1", "-U", "sa", "-P", "test", "-C", "-b", "-Q", "SELECT 1"], interval: 1s, retries: 180 }
   # DynamoDB has no databases, so the two samples are two groups of tables.
   dynamodb:
     image: amazon/dynamodb-local:latest

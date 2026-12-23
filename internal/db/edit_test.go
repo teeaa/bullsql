@@ -40,6 +40,24 @@ func TestRisk(t *testing.T) {
 		{Postgres, "alter table t alter column a drop not null", false},
 		{SQLite, "select [delete from] from t", false},
 		{Dynamo, `UPDATE "t" SET a = 1 WHERE pk = 'x'`, false},
+		{SQLServer, "delete from [a]] where]", true},
+		{SQLServer, "select 1\ndelete from t", true},
+		{SQLServer, "delete from t\nselect * from a where id = 1", true},
+		{SQLServer, "delete from t where id = 1\nselect * from a", false},
+		{SQLServer, "if exists (select 1 from a where b = 1) delete from t", true},
+		{SQLServer, "declare @x int = 1; update t set a = @x; select 1 from b where c = 1", true},
+		{SQLServer, "update t set a = case when b = 1 then 2 else 3 end where id = 1", false},
+		{SQLServer, "delete t from t join (select id from a) x on x.id = t.id where t.b = 1", false},
+		{SQLServer, "select 1 drop table t", true},
+		{SQLServer, "begin tran truncate table t", true},
+		{SQLServer, "alter table t alter column a int alter table t drop column b", true},
+		{SQLServer, "alter table t drop constraint c", false},
+		{SQLServer, "create table a (b int references c on delete cascade on update cascade)", false},
+		{SQLServer, "merge t using s on t.id = s.id when matched then update set a = 1 when not matched by source then delete;", false},
+		{SQLServer, "grant select, delete on t to u", false},
+		{SQLServer, "declare @delete int; update statistics t", false},
+		{SQLServer, "create or alter procedure p as delete from t", false},
+		{SQLServer, "create view v as select 1 as a", false},
 		{Postgres, "", false},
 	} {
 		if got := Risk(tc.engine, tc.sql); (got != "") != tc.risky {
@@ -61,6 +79,11 @@ func TestSourceTable(t *testing.T) {
 		{MySQL, "select * from `a``b`.T limit 5", "a`b|T"},
 		{SQLite, "select [id], `x` from \"t\" -- join b", "t"},
 		{Dynamo, `SELECT * FROM "shop-users" WHERE email = 'a'`, "shop-users"},
+		{SQLServer, "select [a]]b], c from [my db].[a]]b] with_alias where c = N'x'", "my db|a]b"},
+		{SQLServer, "select top 5 * from t", "t"},
+		{SQLServer, "select top (5) a.* from dbo.t a order by id", "dbo|t"},
+		{SQLServer, "select top 5 percent * from t", ""},
+		{SQLServer, "select * from t delete from t where id = 1", ""},
 		{Postgres, "select id as name, name as id from t", ""},
 		{Postgres, "select id name from t", ""},
 		{Postgres, "select id, upper(name) from t", ""},
@@ -94,7 +117,7 @@ func TestUpdateRow(t *testing.T) {
 		runAll(t, c, awkward[c.engine])
 		s := c.Session()
 		defer s.Close()
-		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`}[c.engine]
+		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[c.engine]
 		query := "SELECT * FROM " + table + " ORDER BY id"
 		r := run(t, s, query)
 		column := map[string]int{}
@@ -106,7 +129,7 @@ func TestUpdateRow(t *testing.T) {
 		if err != nil || !fields[column["id"]].Key || fields[column["t"]].Key || *fields[column["b"]].Value != "0x00ff27" {
 			t.Fatalf("%v %+v", err, fields)
 		}
-		tricky := `it's \' "x" \x -- é😀` + "\nnext"
+		tricky := `it's \' "x" \x -- é😀\` + "\nnext"
 		id := cellText(r.Rows[0][column["id"]])
 		row, err := s.UpdateRow(t.Context(), r, 0, []Change{
 			{column["t"], &tricky}, {column["b"], text("0x0102")}, {column["big"], text("9007199254740993")}, {column["d"], nil}})
@@ -153,7 +176,7 @@ func TestUpdateRow(t *testing.T) {
 
 		// The change belongs to the transaction the session has open.
 		fresh := run(t, s, "SELECT * FROM parent WHERE a = 1")
-		run(t, s, "BEGIN")
+		run(t, s, c.dialect.begin())
 		if _, err := s.UpdateRow(t.Context(), fresh, 0, []Change{{1, text("temporary")}}); err != nil {
 			t.Error(err)
 		}

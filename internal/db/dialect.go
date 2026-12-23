@@ -54,6 +54,9 @@ type dialect interface {
 	createTable(c *sqlConn, t TableDef, name string) string
 	createIndex(c *sqlConn, t TableDef, ix IndexDef) string
 	foreignKeySQL(c *sqlConn, fk ForeignKey) string
+	renameColumn(c *sqlConn, table, from, to string) string // table is quoted
+	// beforeRows returns a statement that has to run before rows with values for these columns are imported, or "".
+	beforeRows(table string, cols []ColumnDef) string
 	// beforeImport prepares a session to run a file. finish runs before the commit.
 	beforeImport(ctx context.Context, s *sqlSession, req TransferRequest) (finish func() error, err error)
 }
@@ -131,6 +134,12 @@ func (standard) foreignKeySQL(c *sqlConn, fk ForeignKey) string {
 	}
 	return out
 }
+
+func (standard) renameColumn(c *sqlConn, table, from, to string) string {
+	return "ALTER TABLE " + table + " RENAME COLUMN " + c.ident(from) + " TO " + c.ident(to)
+}
+
+func (standard) beforeRows(string, []ColumnDef) string { return "" }
 
 func (standard) beforeImport(context.Context, *sqlSession, TransferRequest) (func() error, error) {
 	return func() error { return nil }, nil
