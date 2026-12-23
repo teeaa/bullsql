@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MsixPackagingToolTemplate
+    xmlns="http://schemas.microsoft.com/msix/packaging/msixpackagingtool/template/2022">
+    <Settings
+        AllowTelemetry="false"
+        ApplyACLsToPackageFiles="true"
+        GenerateCommandLineFile="true"
+        AllowPromptForPassword="false">
+    </Settings>
+    <Installer
+        Path="bullsql"
+        Arguments=""
+        InstallLocation="C:\Program Files\BullSQL\BullSQL">
+    </Installer>
+    <PackageInformation
+        PackageName="BullSQL"
+        PackageDisplayName="BullSQL"
+        PublisherName="CN=BullSQL"
+        PublisherDisplayName="BullSQL"
+        Version="0.1.0.0"
+        PackageDescription="Desktop database client">
+        <Capabilities>
+            <Capability Name="runFullTrust" />
+            
+        </Capabilities>
+        <Applications>
+            <Application
+                Id="app.bullsql.desktop"
+                Description="Desktop database client"
+                DisplayName="BullSQL"
+                ExecutableName="bullsql"
+                EntryPoint="Windows.FullTrustApplication">
+                
+            </Application>
+        </Applications>
+        <Resources>
+            <Resource Language="en-us" />
+        </Resources>
+        <Dependencies>
+            <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.19041.0" />
+        </Dependencies>
+        <Properties>
+            <Framework>false</Framework>
+            <DisplayName>BullSQL</DisplayName>
+            <PublisherDisplayName>BullSQL</PublisherDisplayName>
+            <Description>Desktop database client</Description>
+            <Logo>Assets\AppIcon.png</Logo>
+        </Properties>
+    </PackageInformation>
+    <SaveLocation PackagePath="bullsql.msix" />
+    <PackageIntegrity>
+        <CertificatePath></CertificatePath>
+    </PackageIntegrity>
+</MsixPackagingToolTemplate>

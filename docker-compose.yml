@@ -1,0 +1,30 @@
+# Throwaway databases with sample data: `task db-up`, `db-stop` and `db-clear`.
+# `task test:db` uses this file too.
+# The sample data is only loaded into an empty server: run
+# `task db-clear` first to load it again.
+services:
+  postgres:
+    image: postgres:alpine
+    environment: { POSTGRES_PASSWORD: test }
+    ports: ["127.0.0.1:54329:5432"]
+    volumes: ["./docker/postgres.sql:/docker-entrypoint-initdb.d/sample.sql:ro"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], interval: 1s, retries: 60 }
+  mysql:
+    image: mysql:9.3
+    environment: { MYSQL_ROOT_PASSWORD: test }
+    ports: ["127.0.0.1:33069:3306"]
+    volumes: ["./docker/mysql.sql:/docker-entrypoint-initdb.d/sample.sql:ro"]
+    healthcheck: { test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ptest"], interval: 1s, retries: 90 }
+  mariadb:
+    image: mariadb:lts
+    environment: { MARIADB_ROOT_PASSWORD: test }
+    ports: ["127.0.0.1:33079:3306"]
+    volumes: ["./docker/mysql.sql:/docker-entrypoint-initdb.d/sample.sql:ro"]
+    healthcheck: { test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], interval: 1s, retries: 90 }
+  # DynamoDB has no databases, so the two samples are two groups of tables.
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    entrypoint: ["bash", "/sample.sh"]
+    ports: ["127.0.0.1:18000:8000"]
+    volumes: ["./docker/dynamodb.sh:/sample.sh:ro"]
+    healthcheck: { test: ["CMD", "test", "-f", "/tmp/ready"], interval: 1s, retries: 60 }

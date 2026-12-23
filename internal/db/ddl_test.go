@@ -1,0 +1,239 @@
+package db
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// change loads a table, edits it as the designer would, and applies the plan.
+func change(t *testing.T, c *sqlConn, table string, edit func(*TableDef)) *TableDef {
+	t.Helper()
+	def, err := c.TableDef(t.Context(), schemaName(c), table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := throughJSON(t, *def)
+	edit(&want)
+	plan, err := c.Plan(t.Context(), want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Apply(t.Context(), plan); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(plan, ";\n"))
+	}
+	got, err := c.TableDef(t.Context(), schemaName(c), want.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := c.Plan(t.Context(), throughJSON(t, *got)); err != nil || len(again) != 0 {
+		t.Errorf("an unchanged table gives a plan: %v %q", err, again)
+	}
+	return got
+}
+
+// throughJSON drops the unexported fields, as the trip to the frontend does.
+func throughJSON(t *testing.T, def TableDef) (out TableDef) {
+	t.Helper()
+	data, err := json.Marshal(def)
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func column(def *TableDef, name string) *ColumnDef {
+	for i := range def.Columns {
+		if def.Columns[i].Name == name {
+			return &def.Columns[i]
+		}
+	}
+	return &ColumnDef{}
+}
+
+func TestDesigner(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		s := c.Session()
+		defer s.Close()
+		schema := schemaName(c)
+		create := func(def TableDef) {
+			t.Helper()
+			def.Schema = schema
+			plan, err := c.Plan(t.Context(), def)
+			if err == nil {
+				err = c.Apply(t.Context(), plan)
+			}
+			if err != nil {
+				t.Fatalf("%v\n%s", err, strings.Join(plan, ";\n"))
+			}
+		}
+		idType := map[string]string{Postgres: "integer", MySQL: "int", SQLite: "INTEGER"}[c.engine]
+		create(TableDef{Name: "team", Columns: []ColumnDef{{Name: "id", Type: idType}}, PrimaryKey: []string{"id"}})
+		create(TableDef{Name: "person", PrimaryKey: []string{"id"},
+			Columns:     []ColumnDef{{Name: "id", Type: idType, AutoInc: true}, {Name: "a", Type: "varchar(20)", Default: "'it''s'"}, {Name: "b", Type: "varchar(20)", Nullable: true}, {Name: "team", Type: idType, Nullable: true}},
+			Indexes:     []IndexDef{{Columns: []string{"a", "b"}, Unique: true}},
+			ForeignKeys: []ForeignKey{{Columns: []string{"team"}, RefSchema: refSchema(c), RefTable: "team", RefColumns: []string{"id"}, OnDelete: "CASCADE", OnUpdate: "NO ACTION"}}})
+		run(t, s, "INSERT INTO team VALUES (1)")
+		run(t, s, "INSERT INTO person (b, team) VALUES ('one', 1)")
+		run(t, s, "INSERT INTO person (a, b, team) VALUES ('5', 'two', 1)")
+
+		// Swap two names, rename the table, add a column: data must follow its column.
+		def := change(t, c, "person", func(d *TableDef) {
+			d.Name = "people"
+			column(d, "a").Name = "tmp"
+			column(d, "b").Name = "a"
+			column(d, "tmp").Name = "b"
+			d.Indexes[0].Columns = []string{"b", "a"}
+			d.Columns = append(d.Columns, ColumnDef{Name: "extra", Type: "varchar(10)", Nullable: true})
+		})
+		if got := rowsJSON(t, run(t, s, "SELECT * FROM people ORDER BY id")); got != `{ "id": 1, "b": "it's", "a": "one", "team": 1, "extra": null }`+"\n"+`{ "id": 2, "b": "5", "a": "two", "team": 1, "extra": null }`+"\n" {
+			t.Errorf("after renames:\n%s", got)
+		}
+		if len(def.Indexes) == 0 || len(def.ForeignKeys) != 1 {
+			t.Errorf("indexes or keys were lost: %+v", def)
+		}
+
+		// Change type, nullability and default, drop a column, change the index.
+		run(t, s, "UPDATE people SET b = '7' WHERE id = 1")
+		def = change(t, c, "people", func(d *TableDef) {
+			b := column(d, "b")
+			b.Type, b.Nullable, b.Default = idType, true, "42"
+			d.Columns = d.Columns[:len(d.Columns)-1]
+			d.Indexes[0].Unique = false
+			d.Indexes[0].Columns = []string{"b"}
+			d.ForeignKeys[0].OnDelete = "SET NULL"
+		})
+		if b := column(def, "b"); !b.Nullable || b.Default != "42" || !strings.HasPrefix(strings.ToLower(b.Type), "int") {
+			t.Errorf("column b: %+v", *b)
+		}
+		if ix := def.Indexes[0]; ix.Unique || !reflect.DeepEqual(ix.Columns, []string{"b"}) {
+			t.Errorf("index: %+v", ix)
+		}
+		run(t, s, "INSERT INTO people (a) VALUES ('three')")
+		run(t, s, "DELETE FROM team")
+		if got := rowsJSON(t, run(t, s, "SELECT * FROM people ORDER BY id")); got != `{ "id": 1, "b": 7, "a": "one", "team": null }`+"\n"+`{ "id": 2, "b": 5, "a": "two", "team": null }`+"\n"+`{ "id": 3, "b": 42, "a": "three", "team": null }`+"\n" {
+			t.Errorf("after changes:\n%s", got)
+		}
+
+		// A change that existing rows violate must not lose anything.
+		want := throughJSON(t, *def)
+		column(&want, "team").Nullable = false
+		plan, err := c.Plan(t.Context(), want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Apply(t.Context(), plan); err == nil {
+			t.Error("NOT NULL was accepted over NULLs")
+		}
+		if n := len(run(t, s, "SELECT * FROM people").Rows); n != 3 {
+			t.Errorf("%d rows left", n)
+		}
+
+		def = change(t, c, "people", func(d *TableDef) {
+			d.PrimaryKey = []string{"a"}
+			column(d, "id").AutoInc = false
+			column(d, "a").Nullable = false
+		})
+		if !reflect.DeepEqual(def.PrimaryKey, []string{"a"}) {
+			t.Errorf("primary key: %v", def.PrimaryKey)
+		}
+	})
+}
+
+func refSchema(c *sqlConn) string {
+	if c.engine == SQLite {
+		return ""
+	}
+	return schemaName(c)
+}
+
+func TestMySQLKeepsColumnAttributes(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		if c.engine != MySQL {
+			t.Skip()
+		}
+		runAll(t, c, `CREATE TABLE t (id INT PRIMARY KEY, s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_bin NOT NULL DEFAULT 'a\\b''c' COMMENT 'it''s',
+			ts TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3), g INT GENERATED ALWAYS AS (id + 1) VIRTUAL, KEY pre (s(3)))`)
+		change(t, c, "t", func(d *TableDef) { column(d, "s").Type = "varchar(30)"; column(d, "ts").Nullable = true })
+		s := c.Session()
+		defer s.Close()
+		sql := strings.ToLower(cellText(run(t, s, "SHOW CREATE TABLE t").Rows[0][1]))
+		for _, part := range []string{"varchar(30)", "latin1_bin", `default 'a\\b''c'`, "comment 'it''s'", "on update current_timestamp(3)", "generated always", "(`s`(3))"} {
+			if !strings.Contains(sql, part) {
+				t.Errorf("lost %s in\n%s", part, sql)
+			}
+		}
+	})
+}
+
+func TestSQLiteRebuildKeepsEverything(t *testing.T) {
+	c := fresh(t, "sqlite", 1)[0]
+	s := c.Session()
+	defer s.Close()
+	runAll(t, c, `
+CREATE TABLE p (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT, y TEXT UNIQUE);
+CREATE TABLE kid (pid INTEGER REFERENCES p(id) ON DELETE CASCADE);
+CREATE TABLE log (m);
+CREATE INDEX part ON p (x) WHERE x > 'a';
+CREATE TRIGGER trg AFTER INSERT ON p BEGIN INSERT INTO log VALUES (new.x); END;
+CREATE VIEW v AS SELECT x FROM p;
+INSERT INTO p (x) VALUES ('a'), ('b'), ('c');
+INSERT INTO kid VALUES (1), (2);
+DELETE FROM p WHERE id = 3;`)
+	change(t, c, "p", func(d *TableDef) { column(d, "x").Default = "'dflt'" })
+	run(t, s, "INSERT INTO p (y) VALUES ('new')")
+	if got := rowsJSON(t, run(t, s, "SELECT id, x FROM p ORDER BY id")); got != `{ "id": 1, "x": "a" }`+"\n"+`{ "id": 2, "x": "b" }`+"\n"+`{ "id": 4, "x": "dflt" }`+"\n" {
+		t.Errorf("rows or the id counter were lost:\n%s", got)
+	}
+	if n := len(run(t, s, "SELECT * FROM kid").Rows); n != 2 {
+		t.Errorf("rebuilding deleted child rows: %d left", n)
+	}
+	run(t, s, "DELETE FROM p WHERE id = 1")
+	if n := len(run(t, s, "SELECT * FROM kid").Rows); n != 1 {
+		t.Error("the foreign key no longer points at the table")
+	}
+	if n := cellText(run(t, s, "SELECT count(*) FROM log").Rows[0][0]); n != "4" {
+		t.Errorf("the trigger is gone or ran during the rebuild: %s", n)
+	}
+	run(t, s, "SELECT * FROM v")
+	if got := cellText(run(t, s, "SELECT sql FROM sqlite_schema WHERE name = 'part'").Rows[0][0]); !strings.Contains(got, "WHERE") {
+		t.Errorf("partial index: %s", got)
+	}
+
+	runAll(t, c, "CREATE TABLE checked (a INT CHECK (a > 0), b INT)")
+	def, err := c.TableDef(t.Context(), "main", "checked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.Columns[1].Type = "TEXT"
+	if _, err := c.Plan(t.Context(), *def); err == nil || !strings.Contains(err.Error(), "CHECK") {
+		t.Errorf("a CHECK would be lost silently: %v", err)
+	}
+}
+
+func TestPlanRejectsIncompleteTables(t *testing.T) {
+	c := fresh(t, "sqlite", 1)[0]
+	for want, edit := range map[string]func(*TableDef){
+		"needs a name":                 func(d *TableDef) { d.Name = "" },
+		"at least one column":          func(d *TableDef) { d.Columns = nil },
+		"every column needs a name":    func(d *TableDef) { d.Columns[1].Name = "" },
+		"two columns are named":        func(d *TableDef) { d.Columns[1].Name = "a" },
+		"the primary key uses column":  func(d *TableDef) { d.PrimaryKey = []string{"gone"} },
+		"index ix uses column":         func(d *TableDef) { d.Indexes = []IndexDef{{Name: "ix", Columns: []string{"gone"}}} },
+		"index ix needs at least":      func(d *TableDef) { d.Indexes = []IndexDef{{Name: "ix"}} },
+		"needs a table to refer to":    func(d *TableDef) { d.ForeignKeys = []ForeignKey{{Columns: []string{"a"}}} },
+		"foreign key to p uses column": func(d *TableDef) { d.ForeignKeys = []ForeignKey{{RefTable: "p", Columns: []string{"gone"}}} },
+	} {
+		def := TableDef{Schema: "main", Name: "t", Columns: []ColumnDef{{Name: "a", Type: "TEXT"}, {Name: "b", Type: "TEXT"}}}
+		edit(&def)
+		if _, err := c.Plan(t.Context(), def); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+}

@@ -1,0 +1,212 @@
+package db
+
+import (
+	"errors"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+func TestRisk(t *testing.T) {
+	for _, tc := range []struct {
+		engine, sql string
+		risky       bool
+	}{
+		{Postgres, "delete from t", true},
+		{Postgres, "DELETE FROM t WHERE id = 1", false},
+		{Postgres, "-- where\ndelete from t -- where", true},
+		{MySQL, "delete from t # where", true},
+		{MySQL, `delete from t where a = 'it\'s'`, false},
+		{MySQL, `update t set a = 'x\' where '`, true},
+		{Postgres, `update "where" set a = 'where'`, true},
+		{Postgres, "update t set a = (select b from u where u.id = 1)", true},
+		{Postgres, "update t set a = (select b from u) where id = 1", false},
+		{Postgres, "with gone as (delete from t returning *) select * from gone where id = 1", true},
+		{Postgres, "with x as (select 1) delete from t", true},
+		{Postgres, "with x as (select 1) delete from t where id in (select * from x)", false},
+		{Postgres, "explain analyze delete from t", true},
+		{Postgres, "select * from t for update", false},
+		{Postgres, "insert into t values (1) on conflict (id) do update set a = 1", false},
+		{MySQL, "insert into t values (1) on duplicate key update a = 1", false},
+		{Postgres, "create table a (b int references c on delete cascade on update cascade)", false},
+		{Postgres, "drop table t", true},
+		{Postgres, "truncate t", true},
+		{Postgres, "alter table t drop column a", true},
+		{Postgres, "alter table t alter column a drop not null", false},
+		{SQLite, "select [delete from] from t", false},
+		{Dynamo, `UPDATE "t" SET a = 1 WHERE pk = 'x'`, false},
+		{Postgres, "", false},
+	} {
+		if got := Risk(tc.engine, tc.sql); (got != "") != tc.risky {
+			t.Errorf("%s: %q", tc.sql, got)
+		}
+	}
+	if got := Pick(Postgres, "select 1; delete from t", 0, 0, true); got[0].Risk != "" || got[1].Risk == "" {
+		t.Errorf("Pick: %+v", got)
+	}
+}
+
+func TestSourceTable(t *testing.T) {
+	for _, tc := range []struct {
+		engine, sql, want string // want is joined with |
+	}{
+		{Postgres, "select * from Users", "users"},
+		{Postgres, `select u.id, "Na""me" from public."Users" as u where id in (select 1) order by 1 limit 5`, "public|Users"},
+		{Postgres, "select u.* from users u", "users"},
+		{MySQL, "select * from `a``b`.T limit 5", "a`b|T"},
+		{SQLite, "select [id], `x` from \"t\" -- join b", "t"},
+		{Dynamo, `SELECT * FROM "shop-users" WHERE email = 'a'`, "shop-users"},
+		{Postgres, "select id as name, name as id from t", ""},
+		{Postgres, "select id name from t", ""},
+		{Postgres, "select id, upper(name) from t", ""},
+		{Postgres, "select id, 1 from t", ""},
+		{MySQL, `select "id" from t`, ""},
+		{Postgres, "select distinct id from t", ""},
+		{Postgres, "select * from a, b", ""},
+		{Postgres, "select * from a join b using (id)", ""},
+		{Postgres, "select * from a natural join b", ""},
+		{Postgres, "select * from a x left join b on true", ""},
+		{Postgres, "select id from a where true union all select id from b", ""},
+		{Postgres, "select * from (select 1 as id) t", ""},
+		{Postgres, "select * from f(1)", ""},
+		{Postgres, "with t as (select 1) select * from t", ""},
+		{Postgres, "select id from t group by id", ""},
+		{Postgres, "select", ""},
+		{Postgres, "select * from", ""},
+		{Postgres, "update t set a = 1", ""},
+	} {
+		if got := strings.Join(sourceTable(tc.engine, tc.sql), "|"); got != tc.want {
+			t.Errorf("%s: %q", tc.sql, got)
+		}
+	}
+}
+
+func text(s string) *string { return &s }
+
+func TestUpdateRow(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		runAll(t, c, awkward[c.engine])
+		s := c.Session()
+		defer s.Close()
+		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`}[c.engine]
+		query := "SELECT * FROM " + table + " ORDER BY id"
+		r := run(t, s, query)
+		column := map[string]int{}
+		for i, col := range r.Columns {
+			column[col.Name] = i
+		}
+
+		fields, err := s.Fields(t.Context(), r, 0)
+		if err != nil || !fields[column["id"]].Key || fields[column["t"]].Key || *fields[column["b"]].Value != "0x00ff27" {
+			t.Fatalf("%v %+v", err, fields)
+		}
+		tricky := `it's \' "x" \x -- é😀` + "\nnext"
+		id := cellText(r.Rows[0][column["id"]])
+		row, err := s.UpdateRow(t.Context(), r, 0, []Change{
+			{column["t"], &tricky}, {column["b"], text("0x0102")}, {column["big"], text("9007199254740993")}, {column["d"], nil}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := run(t, s, query)
+		if !reflect.DeepEqual(after.Rows[0], row) || !reflect.DeepEqual(after.Rows[1], r.Rows[1]) {
+			t.Errorf("returned %v\nstored %v\nother row %v", row, after.Rows[0], after.Rows[1])
+		}
+		if row[column["t"]] != tricky || cellText(row[column["b"]]) != "0x0102" || cellText(row[column["big"]]) != "9007199254740993" || row[column["d"]] != nil {
+			t.Errorf("got %v", row)
+		}
+
+		if _, err := s.UpdateRow(t.Context(), r, 0, []Change{{column["t"], text("lost")}}); !errors.Is(err, errStale) {
+			t.Errorf("an old row must not overwrite a newer one: %v", err)
+		}
+		if _, err := s.UpdateRow(t.Context(), after, 0, []Change{{column["b"], text("nonsense")}}); err == nil {
+			t.Error("bad binary was accepted")
+		}
+		if _, err := s.UpdateRow(t.Context(), after, 5, nil); err == nil {
+			t.Error("a missing row was accepted")
+		}
+		// An exact match on a two-column key, which also changes that key.
+		parent := run(t, s, "SELECT b, a FROM parent ORDER BY a DESC")
+		run(t, s, "DELETE FROM "+table)
+		if row, err := s.UpdateRow(t.Context(), parent, 0, []Change{{1, text("7")}}); err != nil || cellText(row[1]) != "7" || row[0] != `y;'\` {
+			t.Errorf("%v %v", err, row)
+		}
+		if got := rowsJSON(t, run(t, s, "SELECT a FROM parent ORDER BY a")); got != "{ \"a\": 1 }\n{ \"a\": 7 }\n" {
+			t.Errorf("got %s", got)
+		}
+
+		for sql, want := range map[string]string{
+			"SELECT a FROM parent":          "“b”",
+			"SELECT a AS b, b FROM parent":  "straight from one table",
+			"SELECT * FROM v":               "no primary key",
+			"SELECT count(*) FROM parent p": "straight from one table",
+		} {
+			if _, err := s.Fields(t.Context(), run(t, s, sql), 0); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %v (%s)", sql, err, id)
+			}
+		}
+
+		// The change belongs to the transaction the session has open.
+		fresh := run(t, s, "SELECT * FROM parent WHERE a = 1")
+		run(t, s, "BEGIN")
+		if _, err := s.UpdateRow(t.Context(), fresh, 0, []Change{{1, text("temporary")}}); err != nil {
+			t.Error(err)
+		}
+		run(t, s, "ROLLBACK")
+		if got := run(t, s, "SELECT * FROM parent WHERE a = 1"); !reflect.DeepEqual(got.Rows, fresh.Rows) {
+			t.Errorf("not rolled back: %v", got.Rows)
+		}
+	})
+}
+
+func TestUpdateDynamoItem(t *testing.T) {
+	if os.Getenv("BULLSQL_TEST_DB") == "" {
+		t.Skip("run with task test:db")
+	}
+	t.Parallel()
+	d, err := openDynamo(t.Context(), Connection{Engine: Dynamo, Region: "eu-west-1", User: "test", Endpoint: "http://127.0.0.1:18000"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := "edit-test"
+	d.client.DeleteTable(t.Context(), &dynamodb.DeleteTableInput{TableName: &table}) // from an earlier run
+	if _, err := d.client.CreateTable(t.Context(), &dynamodb.CreateTableInput{TableName: &table, BillingMode: types.BillingModePayPerRequest,
+		KeySchema:            []types.KeySchemaElement{{AttributeName: aws.String("pk"), KeyType: types.KeyTypeHash}, {AttributeName: aws.String("sk"), KeyType: types.KeyTypeRange}},
+		AttributeDefinitions: []types.AttributeDefinition{{AttributeName: aws.String("pk"), AttributeType: types.ScalarAttributeTypeS}, {AttributeName: aws.String("sk"), AttributeType: types.ScalarAttributeTypeN}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Schema(t.Context()); err != nil { // learns the keys, which then come first
+		t.Fatal(err)
+	}
+	s := d.Session()
+	run(t, s, `INSERT INTO "edit-test" VALUE {'pk': 'a', 'sk': 1, 'age': 5, 'name': 'x', 'ok': true, 'tags': ['l']}`)
+	run(t, s, `INSERT INTO "edit-test" VALUE {'pk': 'a', 'sk': 2, 'name': 'y'}`)
+	r := run(t, s, `SELECT * FROM "edit-test" WHERE pk = 'a'`) // pk, sk, age, name, ok, tags
+	fields, err := s.Fields(t.Context(), r, 0)
+	if err != nil || fields[0].Locked == "" || fields[1].Locked == "" || fields[2].Locked != "" || fields[5].Locked == "" {
+		t.Fatalf("%v %+v", err, fields)
+	}
+	if _, err := s.UpdateRow(t.Context(), r, 0, []Change{{2, text("6.5")}, {3, text("it's")}, {4, text("false")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateRow(t.Context(), r, 1, []Change{{2, text("7")}}); err != nil { // the column is a number elsewhere
+		t.Fatal(err)
+	}
+	if got := rowsJSON(t, run(t, s, `SELECT pk, sk, age, name, ok, tags FROM "edit-test" WHERE pk = 'a'`)); got !=
+		`{ "pk": "a", "sk": 1, "age": 6.5, "name": "it's", "ok": false, "tags": [ "l" ] }`+"\n"+`{ "pk": "a", "sk": 2, "age": 7, "name": "y", "ok": null, "tags": null }`+"\n" {
+		t.Errorf("got %s", got)
+	}
+	if _, err := s.UpdateRow(t.Context(), r, 0, []Change{{2, text("1")}}); !errors.Is(err, errStale) {
+		t.Errorf("an old item must not overwrite a newer one: %v", err)
+	}
+	for _, bad := range []Change{{0, text("b")}, {2, text("abc")}, {4, text("yes")}, {5, text("[]")}} {
+		if _, err := s.UpdateRow(t.Context(), r, 0, []Change{bad}); err == nil || errors.Is(err, errStale) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+}
