@@ -9,8 +9,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Field } from "@/ConnectionDialog";
 import { useApp } from "@/context";
-import { Backend, type Connection, colorOf, count, errorText } from "@/lib/api";
+import { Backend, type Connection, count, errorText } from "@/lib/api";
 import { engines } from "@/lib/engines";
+import { Mark } from "@/Mark";
 
 export interface Transfer {
   kind: "export" | "import";
@@ -39,6 +40,7 @@ export function TransferDialog({ kind, connection, schema: startSchema, table: s
   const [outcome, setOutcome] = useState<{ error?: string; text?: string; notes?: string[] } | null>(null);
   const tableList = useId();
   const nullId = useId();
+  const tablesLabel = useId();
 
   const opened = useRef(false);
   useEffect(() => {
@@ -82,7 +84,7 @@ export function TransferDialog({ kind, connection, schema: startSchema, table: s
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <span className="size-3 rounded-full" style={{ background: colorOf(connection) }} />
+            <Mark connection={connection} className="size-5" />
             {importing ? `Import into ${connection.name}` : `Export from ${connection.name}`}
           </DialogTitle>
           <DialogDescription>
@@ -136,7 +138,7 @@ export function TransferDialog({ kind, connection, schema: startSchema, table: s
                   }}
                 >
                   <SelectTrigger id={id} className="w-full">
-                    <SelectValue placeholder={state?.status === "loading" ? "Loading" : ""} />
+                    <SelectValue placeholder={state?.status === "loading" ? "Loading…" : ""} />
                   </SelectTrigger>
                   <SelectContent>
                     {allowAll && <SelectItem value={everything}>All schemas</SelectItem>}
@@ -161,8 +163,8 @@ export function TransferDialog({ kind, connection, schema: startSchema, table: s
             </Field>
           )}
           {!importing && !single && schema !== everything && options.length > 0 && (
-            <div className="grid gap-1.5">
-              <span className="font-medium">{tables.size === 0 ? "All tables" : `${tables.size} of ${count(options.length, "table")}`}</span>
+            <div role="group" aria-labelledby={tablesLabel} className="grid gap-1.5">
+              <span id={tablesLabel} className="font-medium">{tables.size === 0 ? "All tables" : `${tables.size} of ${count(options.length, "table")}`}</span>
               <div className="grid max-h-44 gap-1 overflow-auto rounded-md border p-2">
                 {options.map((t) => (
                   <Label key={t.name} className="font-normal">
@@ -192,7 +194,7 @@ export function TransferDialog({ kind, connection, schema: startSchema, table: s
           )}
           {importing && format !== "csv" && importHint && <p>{importHint}</p>}
         </fieldset>
-        {state?.status === "error" && <p className="whitespace-pre-wrap text-destructive select-text">{state.error}</p>}
+        {state?.status === "error" && <p role="alert" className="whitespace-pre-wrap text-destructive select-text">{state.error}</p>}
         {outcome && (
           <div role="status" className="max-h-52 overflow-auto rounded-md bg-muted p-2.5 break-words whitespace-pre-wrap select-text">
             {outcome.error ? <p className="text-destructive">{outcome.error}</p> : <p>{outcome.text}</p>}

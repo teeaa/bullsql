@@ -1,5 +1,5 @@
 import { Events } from "@wailsio/runtime";
-import { Plus, Settings as SettingsIcon, SquareTerminal, Table2, X } from "lucide-react";
+import { Plus, Settings as SettingsIcon, SquareChevronRight, TableIcon, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,13 +7,14 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Toaster } from "@/components/ui/sonner";
 import { AppContext, useDatabases } from "@/context";
 import { Emphasis } from "@/Emphasis";
-import { Backend, type Tab, colorFill, colorOf, defaultName, emphasis, errorText, nextName } from "@/lib/api";
-import { engines } from "@/lib/engines";
+import { Backend, type Tab, colorFill, colors, defaultName, emphasis, errorText, nextName } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Mark } from "@/Mark";
 import { QueryTab } from "@/QueryTab";
 import { RenameInput } from "@/RenameInput";
 import { SettingsDialog } from "@/SettingsDialog";
 import { Sidebar } from "@/Sidebar";
+import { tabKeys } from "@/tabKeys";
 import { TableTab } from "@/TableTab";
 
 interface Tabs {
@@ -136,6 +137,9 @@ export function App() {
   const shown = useRef(new Set<string>());
   if (state.active) shown.current.add(state.active);
 
+  // A new tab can open past the edge of the tab bar.
+  useEffect(() => void document.getElementById(`tab-${state.active}`)?.scrollIntoView({ block: "nearest", inline: "nearest" }), [state.active]);
+
   const active = state.tabs.find((t) => t.id === state.active);
   const connection = connections.find((c) => c.id === active?.connectionId);
   const schema = connection && schemas[connection.id];
@@ -148,50 +152,51 @@ export function App() {
     <AppContext value={context}>
       <div className="flex h-full flex-col">
         <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
-          <ResizablePanel defaultSize={270} minSize={180} maxSize="50%">
-            <Sidebar
-              onChange={reloadConnections}
-              onDisconnected={forgetSchema}
-            />
+          <ResizablePanel defaultSize={270} minSize={230} maxSize="50%">
+            <Sidebar active={active} onChange={reloadConnections} onDisconnected={forgetSchema} />
           </ResizablePanel>
-          <ResizableHandle />
+          <ResizableHandle aria-label="Resize the sidebar" />
           <ResizablePanel minSize={400}>
             <main className="flex h-full flex-col">
               <div className="flex h-9 shrink-0 items-stretch border-b bg-sidebar">
-                <div role="tablist" aria-label="Open tabs" className="flex min-w-0 overflow-x-auto [scrollbar-width:none]">
+                <div role="tablist" aria-label="Open tabs" onKeyDown={tabKeys} className="flex min-w-0 overflow-x-auto [scrollbar-width:none]">
                   {state.tabs.map((tab) => {
-                    const Icon = tab.kind === "table" ? Table2 : SquareTerminal;
                     const selected = tab.id === state.active;
                     const owner = connections.find((c) => c.id === tab.connectionId);
                     return (
                       <div
                         key={tab.id}
-                        className={cn("group relative flex max-w-56 min-w-28 shrink-0 items-center border-r", selected ? "bg-background" : "text-muted-foreground hover:bg-muted", emphasis(owner) && !selected && "opacity-65")}
-                        style={emphasis(owner)}
+                        role="presentation"
+                        className={cn("group flex max-w-56 min-w-28 shrink-0 items-center border-r", selected ? "bg-background font-medium" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")}
+                        // The tabs of an emphasised connection stand out even when another one is open.
+                        style={emphasis(owner) && (selected ? emphasis(owner) : { background: `color-mix(in oklab, ${colors[owner!.color]} 25%, var(--sidebar))`, color: "var(--foreground)" })}
                         onAuxClick={(e) => e.button === 1 && close(tab.id)}
                       >
-                        <span aria-hidden className={cn("absolute inset-x-0 top-0 h-[3px]", !selected && "opacity-50")} style={{ background: colorOf(owner) }} />
                         {renaming === tab.id ? (
                           <RenameInput name={tab.title} className="mx-1.5" onDone={(title) => (updateTab(tab.id, { title }), setRenaming(""))} />
                         ) : (
                           <button
                             type="button"
                             role="tab"
+                            id={`tab-${tab.id}`}
                             aria-selected={selected}
+                            aria-controls={shown.current.has(tab.id) ? `panel-${tab.id}` : undefined}
+                            tabIndex={selected ? 0 : -1}
                             title={[tabTitle(tab), owner?.name, tab.kind === "query" && "Double-click to rename"].filter(Boolean).join("\n")}
                             className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                             onClick={() => dispatch({ type: "select", id: tab.id })}
                             onDoubleClick={() => tab.kind === "query" && setRenaming(tab.id)}
                             onKeyDown={(e) => e.key === "F2" && tab.kind === "query" && setRenaming(tab.id)}
                           >
-                            <Icon className="size-3.5 shrink-0" />
+                            <Mark connection={owner} icon={tab.kind === "table" ? TableIcon : SquareChevronRight} className={selected ? undefined : "text-foreground"} />
                             <span className="truncate">{tabTitle(tab)}</span>
                           </button>
                         )}
                         <button
                           type="button"
                           aria-label={`Close ${tabTitle(tab)}`}
-                          className={cn("mr-1.5 rounded p-0.5 hover:bg-accent focus-visible:opacity-100", !selected && "opacity-0 group-hover:opacity-100")}
+                          tabIndex={selected ? 0 : -1}
+                          className={cn("mr-1 flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-current/15", !selected && "opacity-0 group-hover:opacity-100")}
                           onClick={() => close(tab.id)}
                         >
                           <X className="size-3.5" />
@@ -212,7 +217,7 @@ export function App() {
                 {state.tabs.map(
                   (tab) =>
                     shown.current.has(tab.id) && (
-                      <div key={tab.id} className={cn("absolute inset-0", tab.id !== state.active && "invisible")}>
+                      <div key={tab.id} role="tabpanel" id={`panel-${tab.id}`} aria-labelledby={`tab-${tab.id}`} className={cn("absolute inset-0", tab.id !== state.active && "invisible")}>
                         {tab.kind === "table" ? <TableTab tab={tab} /> : <QueryTab tab={tab} />}
                       </div>
                     ),
@@ -239,10 +244,9 @@ export function App() {
           {connection ? (
             <>
               <span className="font-semibold">{connection.name}</span>
-              <span>{engines[connection.engine]?.label}</span>
               {connection.name !== defaultName(connection) && <span className="truncate">{defaultName(connection)}</span>}
               <span className="flex-1" />
-              <span>{schema?.status === "loading" ? "Connecting…" : schema?.status === "error" ? "Connection failed" : schema ? "Connected" : ""}</span>
+              <span role="status">{schema?.status === "loading" ? "Connecting…" : schema?.status === "error" ? "Connection failed" : schema ? "Connected" : ""}</span>
             </>
           ) : (
             <span className="text-muted-foreground">No connection</span>
