@@ -23,4 +23,6 @@ test("leaves SQL it cannot read alone", () => {
   expect(() => formatQuery("postgres", "select (((")).toThrow("was not changed");
   expect(() => formatCase("postgres", "select (((")).toThrow("was not changed");
   expect(() => formatQuery("mysql", "select 1;\nDELIMITER ;;\nselect 2;;")).toThrow("DELIMITER");
+  expect(() => formatQuery("sqlserver", "exec p 1\ngo -- next\nexec p 2")).toThrow("SQL with GO lines");
+  expect(formatQuery("sqlserver", "select [go] from t")).toBe("select\n  [go]\nfrom\n  t");
 });

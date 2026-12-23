@@ -626,12 +626,16 @@ func (m mssqlDialect) dump(d *dump) {
 		d.data(table, "INSERT INTO "+table+" ("+c.idents(cols)+")", literals)
 		if identity {
 			d.stmt("SET IDENTITY_INSERT " + table + " OFF")
-			for _, r := range d.query("SELECT CONVERT(varchar(50), last_value), CONVERT(varchar(50), CONVERT(decimal(38), last_value) + CONVERT(decimal(38), increment_value)) FROM sys.identity_columns WHERE object_id = @p1 AND last_value IS NOT NULL", t[0]) {
-				next := r[0]
+			// Without a last value, IDENT_CURRENT is the number that comes next.
+			for _, r := range d.query(`SELECT CONVERT(varchar(50), last_value), CONVERT(varchar(50), ISNULL(CONVERT(decimal(38), last_value) + CONVERT(decimal(38), increment_value), IDENT_CURRENT(@p2)))
+				FROM sys.identity_columns WHERE object_id = @p1 AND (last_value IS NOT NULL OR IDENT_CURRENT(@p2) <> CONVERT(decimal(38), seed_value))`, t[0], table) {
+				number := r[0]
 				if d.rows == before { // an empty table starts at this number, and others after it
-					next = r[1]
+					number = r[1]
 				}
-				d.stmt("DBCC CHECKIDENT (" + m.literal(table) + ", RESEED, " + next + ")")
+				if number != "" {
+					d.stmt("DBCC CHECKIDENT (" + m.literal(table) + ", RESEED, " + number + ")")
+				}
 			}
 		}
 		d.printf("GO\n")

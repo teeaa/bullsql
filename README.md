@@ -10,7 +10,7 @@
 
 ![BullSQL with a script of two queries, a result tab for each, and connections to four kinds of database in the sidebar](assets/queries.png)
 
-PostgreSQL, MySQL, MariaDB, SQLite and DynamoDB, side by side in one window. Every tab carries the colour of its connection, so you always know whose tables you are about to trample.
+PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DynamoDB, side by side in one window. Every tab carries the colour of its connection, so you always know whose tables you are about to trample.
 
 ## Safety
 
@@ -121,9 +121,15 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 
 ## Known limits
 
-- SQL exports from Postgres and MySQL leave out views, functions and triggers. The app lists what it skipped.
+- SQL exports from Postgres, MySQL and SQL Server leave out views, functions and triggers. The app lists what it skipped.
 - `.sql` files made by `pg_dump` need `--inserts`, because `COPY … FROM stdin` is not supported.
 - MySQL cannot undo table changes, so an import that fails partway leaves the earlier statements applied.
+- SQL Server has to be version 2017 or later.
+- SQL Server runs statements that belong together, such as a `DECLARE` and what follows it, as one batch. If a batch returns several results, only the first is shown.
+- `GO` with a number, which repeats a batch, is not supported.
+- The table designer cannot turn auto-increment on or off for a SQL Server column that already exists.
+- An SQL export from SQL Server can mix old and new rows if the data changes meanwhile, unless the database has `ALLOW_SNAPSHOT_ISOLATION` turned on.
+- Imported `.sql` files have to be UTF-8. SQL Server Management Studio saves scripts as UTF-16 unless you choose otherwise.
 - A DynamoDB `SELECT` without a key condition reads the table and uses read capacity. So does opening a table, which reads all of it unless you set "Rows per page" in Settings.
 - Settings have no row limit by default, so a query or table with millions of rows is loaded into memory in full.
 

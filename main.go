@@ -1,4 +1,4 @@
-// BullSQL is a desktop client for Postgres, MySQL, SQLite and DynamoDB.
+// BullSQL is a desktop client for Postgres, MySQL, SQL Server, SQLite and DynamoDB.
 package main
 
 import (

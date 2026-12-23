@@ -26,13 +26,14 @@ task package
 task db-up
 ```
 
-`task db-stop` stops them and keeps their data. The user is `postgres` or `root` and the password is `test`. Each server has two databases, `shop` and `bookclub`.
+`task db-stop` stops them and keeps their data. The user is `postgres`, `root` or `sa` (SQL Server), and the password is `test`. Each server has two databases, `shop` and `bookclub`.
 
 | Engine | Address |
 |---|---|
 | PostgreSQL | `127.0.0.1:54329` |
 | MySQL | `127.0.0.1:33069` |
 | MariaDB | `127.0.0.1:33079` |
+| SQL Server | `127.0.0.1:14339` |
 | DynamoDB | `http://127.0.0.1:18000`, region `eu-west-1`, access key and secret `test` |
 
 DynamoDB has no databases, so its tables start with `shop-` or `bookclub-` instead.

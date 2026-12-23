@@ -1,5 +1,5 @@
-import { MySQL, PostgreSQL, SQLite, type StandardSQL } from "@codemirror/lang-sql";
-import { type DialectOptions, mysql, postgresql, sql, sqlite } from "sql-formatter";
+import { MSSQL, MySQL, PostgreSQL, SQLite, type StandardSQL } from "@codemirror/lang-sql";
+import { type DialectOptions, mysql, postgresql, sql, sqlite, transactsql } from "sql-formatter";
 import type { Connection } from "@/lib/api";
 
 /** What the app has to know about a database type. See docs/adding-a-database.md. */
@@ -76,6 +76,22 @@ export const engines: Record<string, Engine> = {
       text: "varchar(255)",
     },
     importHint: "MySQL cannot undo changes to tables. If the file fails partway, the statements before the error stay applied.",
+  },
+  sqlserver: {
+    label: "SQL Server",
+    short: "mssql",
+    form: "server",
+    port: 1433,
+    schemas: "schemas",
+    home: "dbo",
+    dialect: MSSQL,
+    formatter: transactsql,
+    quotes: ["[", "]"],
+    designer: {
+      types: ["bigint", "int", "smallint", "tinyint", "bit", "decimal(10,2)", "money", "float", "nvarchar(255)", "nvarchar(max)", "varchar(255)", "uniqueidentifier", "date", "datetime2", "datetimeoffset", "time", "varbinary(max)", "xml"],
+      id: "bigint",
+      text: "nvarchar(255)",
+    },
   },
   sqlite: {
     label: "SQLite",

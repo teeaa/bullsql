@@ -16,9 +16,9 @@ import (
 // SQLite tests always run. The others need `task test:db`, which starts the
 // databases in docker-compose.yml.
 var servers = map[string]Connection{
-	"postgres": {Engine: Postgres, Host: "127.0.0.1", Port: 54329, User: "postgres", TLS: "prefer"},
-	"mysql":    {Engine: MySQL, Host: "127.0.0.1", Port: 33069, User: "root", TLS: "prefer"},
-	"mariadb":  {Engine: MySQL, Host: "127.0.0.1", Port: 33079, User: "root", TLS: "disable"},
+	"postgres":  {Engine: Postgres, Host: "127.0.0.1", Port: 54329, User: "postgres", TLS: "prefer"},
+	"mysql":     {Engine: MySQL, Host: "127.0.0.1", Port: 33069, User: "root", TLS: "prefer"},
+	"mariadb":   {Engine: MySQL, Host: "127.0.0.1", Port: 33079, User: "root", TLS: "disable"},
 	"sqlserver": {Engine: SQLServer, Host: "127.0.0.1", Port: 14339, User: "sa", TLS: "prefer"},
 }
 
@@ -194,9 +194,9 @@ func TestCancelStopsTheQueryAndKeepsTheSession(t *testing.T) {
 		}
 		run(t, s, create+mine+" (x INT)")
 		slow := map[string]string{
-			Postgres: "SELECT pg_sleep(20)",
-			MySQL:    "SELECT count(*) FROM information_schema.collations a, information_schema.collations b, information_schema.collations c, information_schema.collations slow_query",
-			SQLite:   "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n",
+			Postgres:  "SELECT pg_sleep(20)",
+			MySQL:     "SELECT count(*) FROM information_schema.collations a, information_schema.collations b, information_schema.collations c, information_schema.collations slow_query",
+			SQLite:    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n",
 			SQLServer: "WAITFOR DELAY '00:00:20'",
 		}[c.engine]
 		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
@@ -348,6 +348,9 @@ func TestExportImportRoundTrip(t *testing.T) {
 		if from.engine == Postgres { // partitions became plain tables
 			first = regexp.MustCompile(`(?m)^-- Not included: partitions.*\n`).ReplaceAllString(first, "")
 		}
+		if from.engine == SQLServer { // columns got the types that those are based on
+			first = regexp.MustCompile(`(?m)^-- Not included: user-defined types.*\n`).ReplaceAllString(first, "")
+		}
 		if first != second {
 			t.Errorf("the copy differs\n--- first\n%s\n--- second\n%s", first, second)
 		}
@@ -370,7 +373,7 @@ func TestResultsShowExactValues(t *testing.T) {
 		MySQL:    {`"big": 18446744073709551615`, `"num": 12345678901234567890.12345678901234567890`, `"b": "0x00ff27"`, `"ts": "2024-02-29 23:59:59.123456"`, `"r": 0.1`, `"bits": "0x0801"`, `"t": ""`, `"v": null`},
 		SQLServer: {`"big": 9223372036854775807`, `"num": 123456789012345678.12345678901234567890`, `"f": 0.1`, `"r": 0.1`, `"b": "0x00ff27"`, `"u": "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"`, `"m": -0.0005`, `"d": "2024-02-29"`,
 			`"dt": "2024-02-29T23:59:59.12"`, `"dt2": "2024-02-29 23:59:59.1234567"`, `"o": "2024-02-29 23:59:59.123 +05:30"`, `"tm": "23:59:59"`, `"ok": false`, `"t": ""`},
-		SQLite:   {`"big": 9223372036854775807`, `"f": 0.1`, `"b": "0x00ff27"`, `"d": "2024-02-29"`, `"dt": "2024-02-29T23:59:59.120Z"`, `"twice": 0.2`},
+		SQLite: {`"big": 9223372036854775807`, `"f": 0.1`, `"b": "0x00ff27"`, `"d": "2024-02-29"`, `"dt": "2024-02-29T23:59:59.120Z"`, `"twice": 0.2`},
 	}
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]
