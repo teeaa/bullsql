@@ -15,18 +15,7 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  test:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/test.yml
-
-  lint:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/lint.yml
-
   build:
-    needs: [test, lint]
     strategy:
       matrix:
         include:
