@@ -1,26 +1,108 @@
-# BullSQL
+<p align="center">
+  <img width="128" alt="" src="build/appicon.png" />
+</p>
 
-A desktop app for browsing PostgreSQL, MySQL/MariaDB, SQLite and DynamoDB databases, running queries and working with the results.
+<h1 align="center">BullSQL</h1>
 
-Built with Go, [Wails 3](https://v3.wails.io), React, TypeScript, Tailwind CSS and shadcn/ui.
+<p align="center">
+  A database desktop app for people who have forgotten the <code>WHERE</code> exactly once.
+</p>
 
-## Run it
+![BullSQL with a script of two queries, a result tab for each, and connections to four kinds of database in the sidebar](assets/queries.png)
 
-You need Go 1.27, Node, [Task](https://taskfile.dev), and the Wails command line tool:
+PostgreSQL, MySQL, MariaDB, SQLite and DynamoDB, side by side in one window. Every tab carries the colour of its connection, so you always know whose tables you are about to trample.
 
-```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-```
+## Safety
 
-```bash
-task dev
-```
+### You can tell when you are in production
 
-```bash
-task package
-```
+Give each connection a colour, and emphasise the ones that matter. An emphasised connection puts a banner and a frame around everything you do on it.
 
-`task dev` runs the app and reloads it as you edit. `task package` writes `bin/bullsql.app`. Run `task` to list every command. Both show `dev` as the version in About BullSQL, unless you pass one, as in `task package VERSION=v0.0.1`. The app is not signed or notarised. Only macOS has been tested.
+![Red banner and frame around a query on the production database](assets/production.png)
+
+### A second chance
+
+BullSQL asks before it runs an `UPDATE` or `DELETE` without `WHERE`, a `DROP` or a `TRUNCATE`. It shows the statement and says what is wrong with it.
+
+<p align="center">
+  <img width="384" alt="Warning that an UPDATE on production changes every row because there is no WHERE" src="assets/risky-query.png" />
+</p>
+
+## Queries
+
+### Run one, some or all
+
+Run the query under the cursor, the selected ones or the whole script. Each query gets its own result tab. Open tabs and their queries are still there the next time you start the app.
+
+### Suggestions that know your tables
+
+BullSQL suggests tables where a table belongs and columns where a value belongs. It understands aliases too.
+
+<p align="center">
+  <img width="600" alt="List of the columns of the loans table, opened by typing its alias" src="assets/suggestions.png" />
+</p>
+
+### SQL for DynamoDB
+
+Query DynamoDB with PartiQL, in the same editor and with the same results. Lists and maps show up as JSON.
+
+![Query on a DynamoDB table, with the items of each order shown as JSON](assets/dynamodb.png)
+
+## Tables
+
+### Edit a row
+
+Right-click a row and choose **Modify…**. Nothing reaches the database until you commit, and if someone else changed the same value in the meantime, BullSQL tells you instead of overwriting it.
+
+<p align="center">
+  <img width="600" alt="Dialog for changing a row, with one edited field highlighted" src="assets/edit-row.png" />
+</p>
+
+### Design a table
+
+Create and change columns, indexes and foreign keys without looking up the `ALTER TABLE` syntax again. This works in every database except DynamoDB, whose tables have no fixed structure.
+
+![Table designer with the columns, indexes and foreign keys of a table](assets/structure.png)
+
+You see the SQL first, and exactly that SQL runs. You can also open it in a query tab and take it from there.
+
+<p align="center">
+  <img width="600" alt="The SQL that adds a column and an index, shown before it runs" src="assets/review-sql.png" />
+</p>
+
+## Everyday work
+
+- **Results:** copy rows as JSON, export them as CSV, or move a result to its own window. Numbers keep their exact digits.
+- **Import and export:** save all tables or a chosen few as SQL, or a single table as CSV, and load them back. DynamoDB tables use JSON.
+- **Search:** filter the tables of all your connections at once, by table name or also by column.
+- **Formatting:** right-click a query to tidy up its layout or put its keywords in capitals.
+- **Notifications:** turn them on in Settings to hear when a long query finishes while you are in another app.
+- **Passwords:** they stay in the system keychain, never in a file.
+
+## Themes
+
+Light, dark, or whatever your system uses, with seven colour schemes for the editor: Default, GitHub, One, Solarized, Dracula, Monokai and Nord. You can also change the font, the text size and the spacing.
+
+![The same query in light and dark versions of the editor colours](assets/themes.png)
+
+## Install
+
+Download the latest version from [Releases](https://github.com/teeaa/bullsql/releases):
+
+| System | File |
+|---|---|
+| macOS (Apple silicon) | `bullsql-darwin-arm64.zip` |
+| Windows (x64) | `bullsql.exe` |
+
+Only macOS has been tested.
+
+### First start on macOS
+
+The app is not signed with an Apple developer certificate, so macOS blocks it the first time:
+
+1. Click **Done** in the warning.
+2. Open **System Settings → Privacy & Security**.
+3. Scroll down to the message about BullSQL and click **Open Anyway**.
 
 ## Shortcuts
 
@@ -37,51 +119,6 @@ task package
 - Connections, open tabs and settings: `~/Library/Application Support/BullSQL` on macOS. Set `BULLSQL_DATA_DIR` to use another folder.
 - Passwords and AWS secret keys: the system keychain, never the files above.
 
-## Sample databases
-
-```bash
-task db-up
-```
-
-`task db-stop` stops them and keeps their data. The user is `postgres` or `root` and the password is `test`. Each server has two databases, `shop` and `bookclub`.
-
-| Engine | Address |
-|---|---|
-| PostgreSQL | `127.0.0.1:54329` |
-| MySQL | `127.0.0.1:33069` |
-| MariaDB | `127.0.0.1:33079` |
-| DynamoDB | `http://127.0.0.1:18000`, region `eu-west-1`, access key and secret `test` |
-
-DynamoDB has no databases, so its tables start with `shop-` or `bookclub-` instead.
-
-The samples load only into empty servers. To load them again, run `task db-clear` first. That deletes everything in these databases.
-
-## Tests and linters
-
-```bash
-task test
-```
-
-```bash
-task test:db
-```
-
-```bash
-task lint
-```
-
-`task test:db` also tests against real servers. It starts throwaway databases in Docker and removes them afterwards. They use the same ports as the sample databases, so run `task db-stop` first.
-
-`task test` and `task lint` cover both halves of the app. For one half, use `test-frontend`, `test-backend`, `lint-frontend` or `lint-backend`.
-
-## Releasing
-
-Push a tag such as `v0.0.1`. The release workflow tests and lints the code, builds the macOS and Windows apps with that version, and adds them to a GitHub release.
-
-## Adding a database type
-
-See [docs/adding-a-database.md](docs/adding-a-database.md).
-
 ## Known limits
 
 - SQL exports from Postgres and MySQL leave out views, functions and triggers. The app lists what it skipped.
@@ -89,3 +126,7 @@ See [docs/adding-a-database.md](docs/adding-a-database.md).
 - MySQL cannot undo table changes, so an import that fails partway leaves the earlier statements applied.
 - A DynamoDB `SELECT` without a key condition reads the table and uses read capacity. So does opening a table, which reads all of it unless you set "Rows per page" in Settings.
 - Settings have no row limit by default, so a query or table with millions of rows is loaded into memory in full.
+
+## Development
+
+To build BullSQL yourself or change it, see [DEVELOPMENT.md](DEVELOPMENT.md).
