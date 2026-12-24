@@ -102,6 +102,9 @@ func tokens(engine, stmt string) []token {
 // Risk says why running a statement could lose more data than intended, or
 // returns "". It is a safety net and not a parser, so it can miss things.
 func Risk(engine, stmt string) string {
+	if risk := engines[engine].syntax.risk; risk != nil {
+		return risk(stmt)
+	}
 	t := tokens(engine, stmt)
 	if !engines[engine].syntax.batches {
 		return risk(t)

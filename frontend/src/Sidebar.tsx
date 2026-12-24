@@ -151,11 +151,11 @@ export function Sidebar({ active, onChange, onDisconnected }: Props) {
           <RowMenu label={t.name}>
             <DropdownMenuItem onSelect={() => openTable(c.id, schema, t.name)}>Open</DropdownMenuItem>
             <DropdownMenuItem
-              onSelect={() => openQuery(c.id, `SELECT * FROM ${engines[c.engine].schemas === "none" ? "" : quoteName(c.engine, schema) + "."}${quoteName(c.engine, t.name)};`)}
+              onSelect={() => openQuery(c.id, engines[c.engine].query?.(t.name) ?? `SELECT * FROM ${engines[c.engine].schemas === "none" ? "" : quoteName(c.engine, schema) + "."}${quoteName(c.engine, t.name)};`)}
             >
               Query this table
             </DropdownMenuItem>
-            {!t.view && (
+            {!t.view && !engines[c.engine].noTransfer && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setTransfer({ kind: "export", connection: c, schema, table: t.name })}>Export…</DropdownMenuItem>
@@ -272,9 +272,13 @@ export function Sidebar({ active, onChange, onDisconnected }: Props) {
                   New table
                 </DropdownMenuItem>
               )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setTransfer({ kind: "export", connection: c })}>Export…</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setTransfer({ kind: "import", connection: c })}>Import…</DropdownMenuItem>
+              {!engines[c.engine].noTransfer && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setTransfer({ kind: "export", connection: c })}>Export…</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setTransfer({ kind: "import", connection: c })}>Import…</DropdownMenuItem>
+                </>
+              )}
               {sort === "user" && (
                 <>
                   <DropdownMenuSeparator />

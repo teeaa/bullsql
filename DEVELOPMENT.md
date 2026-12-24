@@ -35,8 +35,9 @@ task db-up
 | MariaDB | `127.0.0.1:33079` |
 | SQL Server | `127.0.0.1:14339` |
 | DynamoDB | `http://127.0.0.1:18000`, region `eu-west-1`, access key and secret `test` |
+| Redis | `127.0.0.1:63799`, password `test`, leave the user empty |
 
-DynamoDB has no databases, so its tables start with `shop-` or `bookclub-` instead.
+DynamoDB has no databases, so its tables start with `shop-` or `bookclub-` instead. Redis numbers its databases: `0` is the shop and `1` is the book club.
 
 The samples load only into empty servers. To load them again, run `task db-clear` first. That deletes everything in these databases.
 

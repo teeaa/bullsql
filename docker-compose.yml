@@ -36,3 +36,10 @@ services:
     ports: ["127.0.0.1:18000:8000"]
     volumes: ["./docker/dynamodb.sh:/sample.sh:ro"]
     healthcheck: { test: ["CMD", "test", "-f", "/tmp/ready"], interval: 1s, retries: 60 }
+  redis:
+    image: redis:alpine
+    command: ["sh", "/sample.sh"]
+    environment: { REDISCLI_AUTH: test }
+    ports: ["127.0.0.1:63799:6379"]
+    volumes: ["./docker/redis.sh:/sample.sh:ro"]
+    healthcheck: { test: ["CMD", "test", "-f", "/tmp/ready"], interval: 1s, retries: 60 }

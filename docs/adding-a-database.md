@@ -12,7 +12,7 @@ A database type lives in two places: one Go file in `internal/db`, and one entry
 ## 1. Choose an interface
 
 - **It has a `database/sql` driver.** Implement `dialect`. Sessions, transactions, editing rows, the table designer's comparison, CSV and SQL imports all come with it. Start from `sqlite.go` or `postgres.go`.
-- **It does not**, or it is not an SQL database. Implement `Conn` and `Session` yourself, as `dynamo.go` does. Also implement `Designer` if its tables have a fixed structure. Then skip to step 3.
+- **It does not**, or it is not an SQL database. Implement `Conn` and `Session` yourself, as `dynamo.go` and `redis.go` do. Also implement `Designer` if its tables have a fixed structure. Then skip to step 3.
 
 ## 2. Write the dialect
 
@@ -60,6 +60,8 @@ A dialect is made for each connection, so it can keep what it learns about the s
 ## 3. Describe its syntax
 
 Fill in a `syntax`. It decides where statements end, which ones ask before they run, and whether a result can be edited. Its `tokens` pattern comes from `tokenRE`, with the patterns above that function. If the database has a rule that no field covers, add a field to `syntax` and check it in `Splitter`.
+
+If the database does not use SQL, set `lines` when each line is a command, and `risk` to a function that recognises dangerous ones.
 
 Mistakes here are dangerous: a string that is read wrongly can hide a `DELETE` without a `WHERE`.
 

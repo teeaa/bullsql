@@ -58,6 +58,12 @@ func TestRisk(t *testing.T) {
 		{SQLServer, "declare @delete int; update statistics t", false},
 		{SQLServer, "create or alter procedure p as delete from t", false},
 		{SQLServer, "create view v as select 1 as a", false},
+		{Redis, "-- all of it\n flushall ASYNC", true},
+		{Redis, `"FLUSHDB"`, true},
+		{Redis, "SET FLUSHDB 1", false},
+		{Redis, "GET a -- drop", false},
+		{Redis, "REPLICAOF other 6379", true},
+		{Redis, "REPLICAOF NO ONE", false},
 		{Postgres, "", false},
 	} {
 		if got := Risk(tc.engine, tc.sql); (got != "") != tc.risky {

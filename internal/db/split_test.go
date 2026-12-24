@@ -47,6 +47,8 @@ func TestSplit(t *testing.T) {
 		{"blocks and transactions", SQLServer, "begin tran; select 1; commit; begin transaction; if 1 = 1 begin select 1; end; select 2", []string{"begin tran", "select 1", "commit", "begin transaction", "if 1 = 1 begin select 1; end; select 2"}},
 		{"begin alone", SQLServer, "print 1 begin; select 1; end", []string{"print 1 begin; select 1; end"}},
 		{"drop if exists", SQLServer, "drop table if exists t; select 1", []string{"drop table if exists t", "select 1"}},
+		{"redis lines", Redis, "\n  SET a 'x;y'\r\n-- note\n\nMATCH /* it's\nGET a", []string{"  SET a 'x;y'", "-- note\n\nMATCH /* it's", "GET a"}},
+		{"redis comments only", Redis, "-- nothing\n\n", []string{}},
 		{"unterminated", Postgres, "select 'abc; select 2", []string{"select 'abc; select 2"}},
 	} {
 		if got := texts(Split(tc.engine, tc.in)); !reflect.DeepEqual(got, tc.want) {
@@ -80,6 +82,15 @@ func TestPick(t *testing.T) {
 	}
 	if got := texts(Pick(Postgres, "😀; select 1; select 2; select 3", 4, 22, false)); !reflect.DeepEqual(got, []string{"select 1", "select 2"}) {
 		t.Errorf("selection: %q", got)
+	}
+}
+
+func TestPickLine(t *testing.T) {
+	const text = "SET a 😀\n-- note\nGET a\n\nGET b"
+	for at, want := range map[int]string{0: "SET a 😀", 8: "SET a 😀", 9: "-- note\nGET a", 17: "-- note\nGET a", 22: "-- note\nGET a", 24: "GET b"} {
+		if got := strings.Join(texts(Pick(Redis, text, at, at, false)), " + "); got != want {
+			t.Errorf("%d: got %q, want %q", at, got, want)
+		}
 	}
 }
 

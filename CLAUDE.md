@@ -1,6 +1,6 @@
 # BullSQL
 
-Desktop client for PostgreSQL, MySQL/MariaDB, SQL Server, SQLite and DynamoDB. Go and Wails 3 behind a React, TypeScript and Tailwind frontend. See README.md for what it does and its known limits.
+Desktop client for PostgreSQL, MySQL/MariaDB, SQL Server, SQLite, DynamoDB and Redis. Go and Wails 3 behind a React, TypeScript and Tailwind frontend. See README.md for what it does and its known limits.
 
 ## Commands
 
@@ -30,7 +30,7 @@ task test-frontend -- suggest
 ## Layout
 
 - `main.go`: window, menu and events. `backend.go`: every exported method of `Backend` can be called from the frontend.
-- `internal/db`: everything about databases. `Conn` and `Session` in `db.go` are the interfaces, and `engines` there lists the database types. `sql.go` holds what the SQL engines share, and `dialect` in `dialect.go` what each one supplies, in `postgres.go`, `mysql.go`, `sqlserver.go` and `sqlite.go`. `dynamo.go` is DynamoDB. `split.go` splits scripts and finds risky statements, `edit.go` changes rows, `tabledef.go` and `ddl.go` read and change tables, `transfer.go` and `dump.go` import and export.
+- `internal/db`: everything about databases. `Conn` and `Session` in `db.go` are the interfaces, and `engines` there lists the database types. `sql.go` holds what the SQL engines share, and `dialect` in `dialect.go` what each one supplies, in `postgres.go`, `mysql.go`, `sqlserver.go` and `sqlite.go`. `dynamo.go` is DynamoDB and `redis.go` is Redis. `split.go` splits scripts and finds risky statements, `edit.go` changes rows, `tabledef.go` and `ddl.go` read and change tables, `transfer.go` and `dump.go` import and export.
 - `internal/store`: connections, tabs and settings as JSON files; passwords in the system keychain.
 - `frontend/src`: components. `lib/api.ts` wraps the bindings, `lib/engines.ts` describes the database types, `context.ts` holds shared state, `suggest.ts` is autocompletion, `format.ts` formats SQL, `components/ui` is shadcn/ui.
 - `frontend/bindings`: generated. Never edit it; regenerate it after changing an exported method or type in Go.

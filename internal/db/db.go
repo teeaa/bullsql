@@ -13,6 +13,7 @@ const (
 	SQLite    = "sqlite"
 	SQLServer = "sqlserver"
 	Dynamo    = "dynamodb"
+	Redis     = "redis"
 )
 
 // Connection is a saved connection. The password is never part of it.
@@ -109,6 +110,9 @@ var engines = map[string]engine{
 	Dynamo: {func(ctx context.Context, c Connection, password string) (Conn, error) {
 		return openDynamo(ctx, c, password)
 	}, dynamoSyntax},
+	Redis: {func(ctx context.Context, c Connection, password string) (Conn, error) {
+		return openRedis(ctx, c, password)
+	}, redisSyntax},
 }
 
 func Open(ctx context.Context, c Connection, password string) (Conn, error) {

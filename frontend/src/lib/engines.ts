@@ -1,4 +1,4 @@
-import { MSSQL, MySQL, PostgreSQL, SQLite, type StandardSQL } from "@codemirror/lang-sql";
+import { MSSQL, MySQL, PostgreSQL, SQLDialect, SQLite, type StandardSQL } from "@codemirror/lang-sql";
 import { type DialectOptions, mysql, postgresql, sql, sqlite, transactsql } from "sql-formatter";
 import type { Connection } from "@/lib/api";
 
@@ -14,7 +14,7 @@ export interface Engine {
   /** The schema whose tables need no prefix, if it is not the database of the connection. */
   home?: string;
   dialect?: typeof StandardSQL; // for the editor
-  formatter?: DialectOptions; // for formatting queries, if not standard SQL
+  formatter?: DialectOptions | null; // for formatting queries, if not standard SQL; null if they cannot be formatted
   quotes?: [string, string]; // around names, if not double quotes
   lowersNames?: true; // names without quotes become lower case
   /** The table designer. Leave it out if tables have no fixed structure. */
@@ -25,6 +25,9 @@ export interface Engine {
     unnamedConstraints?: true; // unique constraints cannot have a name
   };
   json?: true; // imports and exports JSON instead of SQL and CSV
+  noTransfer?: true; // cannot import or export
+  lines?: true; // each line is a command, so suggestions only fit at its start
+  query?: (table: string) => string; // reads a table, if not SELECT
   unpaged?: true; // tables cannot be sorted or read page by page
   queryHint?: string;
   exportHint?: string;
@@ -43,6 +46,15 @@ const partiQL: DialectOptions = {
     reservedFunctionNames: [...sql.tokenizerOptions.reservedFunctionNames, "ATTRIBUTE_TYPE", "BEGINS_WITH", "CONTAINS", "SIZE"],
   },
 };
+
+const redisCommands = SQLDialect.define({
+  keywords:
+    "append bitcount bitop bitpos blmove blpop brpop bzpopmax bzpopmin client config copy dbsize decr decrby del discard echo eval evalsha exec exists expire expireat expiretime fcall flushall flushdb function geoadd geodist geopos geosearch get getbit getdel getex getrange hdel hexists hget hgetall hincrby hincrbyfloat hkeys hlen hmget hrandfield hscan hset hsetnx hstrlen hvals incr incrby incrbyfloat info keys lastsave latency lindex linsert llen lmove lpop lpos lpush lpushx lrange lrem lset ltrim memory mget move mset msetnx multi object persist pexpire pexpireat pfadd pfcount pfmerge ping psetex pttl publish pubsub randomkey rename renamenx rpop rpush rpushx sadd scan scard script sdiff sdiffstore select set setbit setex setnx setrange sinter sintercard sinterstore sismember slowlog smembers smismember smove sort spop srandmember srem sscan strlen sunion sunionstore time touch ttl type unlink unwatch wait watch xack xadd xautoclaim xclaim xdel xgroup xinfo xlen xpending xrange xread xreadgroup xrevrange xtrim zadd zcard zcount zdiff zincrby zinter zinterstore zlexcount zmscore zpopmax zpopmin zrandmember zrange zrangestore zrank zrem zremrangebylex zremrangebyrank zremrangebyscore zrevrank zscan zscore zunion zunionstore",
+  types: " ", // empty would mean those of SQL
+  backslashEscapes: true,
+  doubleQuotedStrings: true,
+  spaceAfterDashes: true,
+});
 
 export const engines: Record<string, Engine> = {
   postgres: {
@@ -122,6 +134,21 @@ export const engines: Record<string, Engine> = {
     queryHint: "Without a key in WHERE, SELECT scans the whole table and uses read capacity.",
     exportHint: "This reads the whole table and uses read capacity.",
     importHint: "Items with the same key as an item in the file will be replaced.",
+  },
+  redis: {
+    label: "Redis",
+    short: "redis",
+    form: "server",
+    port: 6379,
+    schemas: "none",
+    home: "Keys",
+    dialect: redisCommands,
+    formatter: null,
+    noTransfer: true,
+    lines: true,
+    query: (pattern) => `SCAN 0 MATCH ${JSON.stringify(pattern)} COUNT 1000`,
+    unpaged: true,
+    queryHint: "Write each command on a line of its own.",
   },
 };
 
