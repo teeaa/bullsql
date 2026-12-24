@@ -19,7 +19,7 @@ type Column struct {
 }
 
 // Result holds one statement's outcome. Rows stay in Go so that numbers keep
-// their exact value; the frontend gets text through View.
+// their exact value; the interface gets text through View.
 type Result struct {
 	Statement  string
 	Columns    []Column

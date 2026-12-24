@@ -16,6 +16,9 @@ info:
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"
 
+# There is no web frontend, so `wails3 dev` must not wait for a server of one.
+native: true
+
 # Dev mode configuration
 dev_mode:
   root_path: .
@@ -24,8 +27,6 @@ dev_mode:
   ignore:
     dir:
       - .git
-      - node_modules
-      - frontend
       - bin
     file:
       - .DS_Store
@@ -34,21 +35,11 @@ dev_mode:
       - "*_test.go"
     watched_extension:
       - "*.go"
-      - "*.js" # Watch for changes to JS/TS files included using the //wails:include directive.
-      - "*.ts" # The frontend directory will be excluded entirely by the setting above.
+      - "*.json" # the theme
     git_ignore: true
   executes:
     - cmd: wails3 build DEV=true
       type: blocking
-    - cmd: wails3 task common:dev:frontend
-      type: background
-      # The standard frontend task waits up to 60s for HTTP 200 from
-      # FRONTEND_DEVSERVER_URL before starting the app. Override if needed;
-      # custom background commands can opt in with the same readiness block.
-      # readiness:
-      #   http: "http://localhost:5173/"
-      #   timeout: "60s"
-      #   interval: "200ms"
     - cmd: wails3 task run
       type: primary
       exit_policy: shutdown

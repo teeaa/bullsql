@@ -2,7 +2,6 @@
 package main
 
 import (
-	"embed"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,19 +15,6 @@ import (
 
 // version is set by release builds, with -ldflags "-X main.version=…".
 var version = "dev"
-
-//go:embed all:frontend/dist
-var assets embed.FS
-
-func init() {
-	application.RegisterEvent[int64]("transfer") // rows or statements done so far
-	application.RegisterEvent[string]("error")   // a background save failed
-	application.RegisterEvent[string]("menu")    // new-query, close-tab or settings
-	application.RegisterEvent[application.Void]("connection-used")
-	// From the editor's right-click menu, with the --custom-contextmenu-data of that editor.
-	application.RegisterEvent[string]("format-query")
-	application.RegisterEvent[string]("format-case")
-}
 
 func main() {
 	if err := run(); err != nil {
@@ -51,18 +37,17 @@ func run() error {
 	}
 	backend := newBackend(state)
 
-	var main *application.WebviewWindow
-	app := application.New(application.Options{
+	var window *application.WebviewWindow
+	wails := application.New(application.Options{
 		Name:        "BullSQL",
 		Description: "Desktop database client",
 		Services:    []application.Service{application.NewService(backend)},
-		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		// Two copies would overwrite each other's saved tabs.
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "app.bullsql.desktop",
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				main.Restore()
-				main.Focus()
+				window.Restore()
+				window.Focus()
 			},
 		},
 		OnShutdown: func() {
@@ -71,24 +56,32 @@ func run() error {
 			}
 		},
 	})
-	state.OnError = func(err error) { app.Event.Emit("error", err.Error()) }
-	state.OnUse = func() { app.Event.Emit("connection-used") }
+	main := newApp(backend)
+	// Menus and the store may call before the window has opened, or on other threads.
+	onMain := func(do func()) func() {
+		return func() {
+			if ui := main.opened.Load(); ui != nil {
+				ui.Post(do)
+			}
+		}
+	}
+	state.OnError = func(err error) { onMain(func() { main.fail(err) })() }
+	state.OnUse = onMain(main.reloadConnections)
 
 	addSettings := func(m *application.Menu) {
-		m.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(*application.Context) { app.Event.Emit("menu", "settings") })
+		open := onMain(main.openSettings)
+		m.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(*application.Context) { open() })
 	}
 	addAbout := func(m *application.Menu) {
 		m.Add("About BullSQL").OnClick(func(*application.Context) {
-			if w, ok := app.Window.GetByName("about"); ok {
+			if w, ok := wails.Window.GetByName("about"); ok {
 				w.Focus()
-				return
+			} else if err := backend.about(); err != nil {
+				onMain(func() { main.fail(err) })()
 			}
-			app.Window.NewWithOptions(application.WebviewWindowOptions{
-				Name: "about", Title: "About BullSQL", Width: 380, Height: 400, DisableResize: true, URL: "/?about",
-			})
 		})
 	}
-	menu := app.NewMenu()
+	menu := wails.NewMenu()
 	if runtime.GOOS == "darwin" {
 		// The AppMenu role has no place for Settings.
 		m := menu.AddSubmenu("BullSQL")
@@ -101,13 +94,14 @@ func run() error {
 		m.AddRole(application.Quit)
 	}
 	file := menu.AddSubmenu("File")
-	file.Add("New Query").SetAccelerator("CmdOrCtrl+T").OnClick(func(*application.Context) { app.Event.Emit("menu", "new-query") })
+	newQuery, closeTab := onMain(main.newQuery), onMain(func() { main.closeTab(main.tabs.Active) })
+	file.Add("New Query").SetAccelerator("CmdOrCtrl+T").OnClick(func(*application.Context) { newQuery() })
 	file.Add("Close Tab").SetAccelerator("CmdOrCtrl+W").OnClick(func(*application.Context) {
-		if w := app.Window.Current(); w != nil && w.Name() != "main" {
+		if w := wails.Window.Current(); w != nil && w.Name() != "main" {
 			w.Close()
 			return
 		}
-		app.Event.Emit("menu", "close-tab")
+		closeTab()
 	})
 	if runtime.GOOS != "darwin" {
 		file.AddSeparator()
@@ -116,27 +110,14 @@ func run() error {
 	}
 	menu.AddRole(application.EditMenu)
 	menu.AddRole(application.WindowMenu)
-	app.Menu.SetApplicationMenu(menu)
+	wails.Menu.SetApplicationMenu(menu)
 
-	// Right-click menus. index.css says which elements open them.
-	edit := app.ContextMenu.New()
-	edit.AddRole(application.Cut).AddRole(application.Copy).AddRole(application.Paste).AddSeparator()
-	edit.AddRole(application.SelectAll)
-	app.ContextMenu.Add("edit", edit)
-	sql := app.ContextMenu.New()
-	sql.AddRole(application.Cut).AddRole(application.Copy).AddRole(application.Paste).AddSeparator()
-	sql.Add("Format Query").OnClick(func(c *application.Context) { app.Event.Emit("format-query", c.ContextMenuData()) })
-	sql.Add("Format Case").OnClick(func(c *application.Context) { app.Event.Emit("format-case", c.ContextMenuData()) })
-	sql.AddSeparator()
-	sql.AddRole(application.SelectAll)
-	app.ContextMenu.Add("sql", sql)
-	text := app.ContextMenu.New()
-	text.AddRole(application.Copy)
-	app.ContextMenu.Add("text", text)
-
-	main = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name: "main", Title: "BullSQL", Width: 1280, Height: 800, MinWidth: 800, MinHeight: 500, URL: "/",
-	})
-	main.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { app.Quit() })
-	return app.Run()
+	window, err = main.open(application.FluidUIWindowOptions{
+		Name: "main", Title: "BullSQL", Width: 1280, Height: 800, MinWidth: 800, MinHeight: 500, UseApplicationMenu: true,
+	}, main.content(), func() {})
+	if err != nil {
+		return err
+	}
+	window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { wails.Quit() })
+	return wails.Run()
 }

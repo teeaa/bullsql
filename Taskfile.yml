@@ -3,8 +3,6 @@ version: '3'
 vars:
   APP_NAME: "bullsql"
   BIN_DIR: "bin"
-  PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "npm"}}'
-  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
   # Target OS for build/package/run. Defaults to the host OS, and is overridden
   # by `wails3 build GOOS=...` (or the GOOS env var) for cross-compilation. The
   # tasks below dispatch to the matching platform Taskfile via this variable.
@@ -41,7 +39,14 @@ tasks:
   dev:
     desc: Runs the application in development mode
     cmds:
-      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+      - wails3 dev -config ./build/config.yml
+
+  shot:
+    desc: Draws the first window to bin/shot.png without opening it. Takes `-- --dark --width 800`
+    env:
+      WAILS_EXP_FLUIDUI: "1"
+    cmds:
+      - wails3 shot --out {{.BIN_DIR}}/shot.png {{.CLI_ARGS}}
 
   install:msix:tools:
     summary: Installs tools required for Windows MSIX packaging
@@ -53,67 +58,18 @@ tasks:
     cmds:
       - task: common:setup:docker
 
-  build:server:
-    summary: Builds the application in server mode (no GUI, HTTP server only)
-    cmds:
-      - task: common:build:server
-
-  run:server:
-    summary: Runs the application in server mode
-    cmds:
-      - task: common:run:server
-
-  build:docker:
-    summary: Builds a Docker image for server mode deployment
-    cmds:
-      - task: common:build:docker
-
-  run:docker:
-    summary: Builds and runs the Docker image
-    cmds:
-      - task: common:run:docker
-
   lint:
-    desc: Lints the frontend and the backend
-    cmds:
-      - task: lint-frontend
-      - task: lint-backend
-
-  lint-frontend:
-    desc: Lints the frontend. Takes oxlint arguments, such as `-- --fix`
-    deps: [common:install:frontend:deps]
-    dir: frontend
-    cmds:
-      - npm run lint -- {{.CLI_ARGS}}
-
-  lint-backend:
-    desc: Lints the backend. Takes golangci-lint arguments, such as `-- ./internal/store`
-    deps: [embed-dir]
+    desc: Lints the code. Takes golangci-lint arguments, such as `-- ./internal/store`
     cmds:
       - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_VERSION}} run {{.CLI_ARGS}}
 
   test:
-    desc: Runs the tests that need no database server
-    cmds:
-      - task: test-frontend
-      - task: test-backend
-
-  test-frontend:
-    desc: Runs the frontend tests. Takes Vitest arguments, such as `-- suggest`
-    deps: [common:install:frontend:deps]
-    dir: frontend
-    cmds:
-      - npm test -- {{.CLI_ARGS}}
-
-  test-backend:
-    desc: Runs the backend tests. Takes go test arguments, such as `-- -run TestSplit`
-    deps: [embed-dir]
+    desc: Runs the tests that need no database server. Takes go test arguments, such as `-- -run TestSplit`
     cmds:
       - go test ./... {{.CLI_ARGS}}
 
   test:db:
-    desc: Runs the backend tests against every database, in containers of their own
-    deps: [embed-dir]
+    desc: Runs the tests against every database, in containers of their own
     env:
       BULLSQL_TEST_DB: "1"
     preconditions:
@@ -123,6 +79,11 @@ tasks:
       - defer: docker compose -p bullsql-test down -v
       - docker compose -p bullsql-test up -d --wait
       - go test -count=1 ./... {{.CLI_ARGS}}
+
+  tidy:
+    desc: Updates go.mod and go.sum to what the code imports
+    cmds:
+      - task: common:go:mod:tidy
 
   db-up:
     desc: Creates and starts the test databases in docker-compose.yml
@@ -138,12 +99,3 @@ tasks:
     desc: Removes the test databases and everything in them
     cmds:
       - docker compose down -v
-
-  # main.go embeds this folder, so Go cannot compile without it. Only a build fills it.
-  embed-dir:
-    internal: true
-    status:
-      - test -n "$(ls -A frontend/dist)"
-    cmds:
-      - mkdir -p frontend/dist
-      - touch frontend/dist/.gitkeep

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func texts(stmts []Statement) []string {
@@ -72,22 +73,19 @@ func TestPick(t *testing.T) {
 		{"|", ""},
 	} {
 		before, after, _ := strings.Cut(tc.in, "|")
-		at := 0
-		for _, r := range before {
-			at += utf16Len(r)
-		}
+		at := utf8.RuneCountInString(before)
 		if got := strings.Join(texts(Pick(Postgres, before+after, at, at, false)), " + "); got != tc.want {
 			t.Errorf("%q: got %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	if got := texts(Pick(Postgres, "😀; select 1; select 2; select 3", 4, 22, false)); !reflect.DeepEqual(got, []string{"select 1", "select 2"}) {
+	if got := texts(Pick(Postgres, "😀; select 1; select 2; select 3", 3, 21, false)); !reflect.DeepEqual(got, []string{"select 1", "select 2"}) {
 		t.Errorf("selection: %q", got)
 	}
 }
 
 func TestPickLine(t *testing.T) {
 	const text = "SET a 😀\n-- note\nGET a\n\nGET b"
-	for at, want := range map[int]string{0: "SET a 😀", 8: "SET a 😀", 9: "-- note\nGET a", 17: "-- note\nGET a", 22: "-- note\nGET a", 24: "GET b"} {
+	for at, want := range map[int]string{0: "SET a 😀", 7: "SET a 😀", 8: "-- note\nGET a", 16: "-- note\nGET a", 21: "-- note\nGET a", 23: "GET b"} {
 		if got := strings.Join(texts(Pick(Redis, text, at, at, false)), " + "); got != want {
 			t.Errorf("%d: got %q, want %q", at, got, want)
 		}

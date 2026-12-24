@@ -19,6 +19,7 @@ import (
 )
 
 var postgresSyntax = syntax{
+	reserved: postgresReserved, words: postgresWords,
 	tokens:      tokenRE([]string{dashComment, blockComment}, []string{`[eE]` + escapedString, plainString, dollarString}, []string{quotedName}),
 	lowersNames: true, escapeStrings: true, dollarQuotes: true, nestedComments: true, psqlCommands: true,
 	endsHere: func(s *Splitter) bool { return s.paren <= 0 && s.depth == 0 },

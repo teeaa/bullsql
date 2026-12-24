@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-// Statement is one SQL statement. Offsets count UTF-16 units, as the editor does.
+// Statement is one SQL statement. Offsets count characters, as the editor does.
 type Statement struct {
 	Text  string `json:"text"`  // without the terminator, starting at From
 	From  int    `json:"from"`  // first character, including comments above it
@@ -23,26 +23,21 @@ type Statement struct {
 // body is the text without leading comments.
 func (s Statement) body() string {
 	n := s.Start - s.From
-	for i, r := range s.Text {
+	for i := range s.Text {
 		if n <= 0 {
 			return s.Text[i:]
 		}
-		n -= utf16Len(r)
+		n--
 	}
 	return ""
-}
-
-func utf16Len(r rune) int {
-	if r > 0xFFFF {
-		return 2
-	}
-	return 1
 }
 
 // syntax describes how an engine writes SQL, as far as reading it needs. What
 // is left out is not recognised.
 type syntax struct {
 	tokens      *regexp.Regexp // from tokenRE
+	reserved    string         // words that FormatCase writes in capitals
+	words       string         // more words to suggest
 	lowersNames bool           // names without quotes become lower case, and names compare exactly
 	// risk replaces the rules of SQL in Risk, for engines without it.
 	risk func(stmt string) string
@@ -116,7 +111,7 @@ func pick(engine, text string, from, to int, all bool) []Statement {
 		return Split(engine, text)
 	}
 	if from != to {
-		return Split(engine, sliceUTF16(text, from, to))
+		return Split(engine, slice(text, from, to))
 	}
 	stmts := Split(engine, text)
 	best := -1
@@ -130,7 +125,7 @@ func pick(engine, text string, from, to int, all bool) []Statement {
 	}
 	// Between statements: one ending earlier on this line wins over a comment
 	// that belongs to the next statement.
-	if best >= 0 && !strings.Contains(sliceUTF16(text, stmts[best].To, from), "\n") {
+	if best >= 0 && !strings.Contains(slice(text, stmts[best].To, from), "\n") {
 		return stmts[best : best+1]
 	}
 	if next := best + 1; next < len(stmts) && (from >= stmts[next].From || best < 0) {
@@ -142,18 +137,9 @@ func pick(engine, text string, from, to int, all bool) []Statement {
 	return []Statement{}
 }
 
-func sliceUTF16(text string, from, to int) string {
-	pos, start := 0, len(text)
-	for i, r := range text {
-		if pos >= from && start == len(text) {
-			start = i
-		}
-		if pos >= to {
-			return text[min(start, i):i]
-		}
-		pos += utf16Len(r)
-	}
-	return text[start:]
+func slice(text string, from, to int) string {
+	r := []rune(text)
+	return string(r[min(from, len(r)):min(to, len(r))])
 }
 
 // read consumes one rune into the current statement, keeping invalid UTF-8 as is.
@@ -174,7 +160,7 @@ func (s *Splitter) read() (rune, error) {
 	} else {
 		s.buf.WriteRune(r)
 	}
-	s.pos += utf16Len(r)
+	s.pos++
 	return r, nil
 }
 
@@ -321,10 +307,7 @@ func (s *Splitter) nextLine() (Statement, error) {
 		}
 		text := strings.TrimLeftFunc(line, unicode.IsSpace)
 		if text != "" && !strings.HasPrefix(text, "--") {
-			s.start = end
-			for _, r := range text {
-				s.start -= utf16Len(r)
-			}
+			s.start = end - utf8.RuneCountInString(text)
 			stmt := s.finish(s.buf.String())
 			stmt.To = end
 			return stmt, nil

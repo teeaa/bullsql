@@ -33,7 +33,7 @@ func change(t *testing.T, c *sqlConn, table string, edit func(*TableDef)) *Table
 	return got
 }
 
-// throughJSON drops the unexported fields, as the trip to the frontend does.
+// throughJSON drops the unexported fields, as the copy in the table designer does.
 func throughJSON(t *testing.T, def TableDef) (out TableDef) {
 	t.Helper()
 	data, err := json.Marshal(def)

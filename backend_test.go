@@ -60,13 +60,14 @@ func TestResultsBelongToTheirTab(t *testing.T) {
 	run("tab", "INSERT INTO t VALUES (1, 'old')")
 	r := run("tab", "SELECT * FROM t")
 
-	// What OpenResultWindow does.
 	held, err := b.result(r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	held.tabID = "window"
-	window := b.hold(held)
+	window, windowTab, _, err := b.shareResult(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	b.CloseTab("tab")
 	if _, err := b.Result(r.ID); err == nil {
@@ -84,13 +85,13 @@ func TestResultsBelongToTheirTab(t *testing.T) {
 		t.Errorf("a result that may be in use was changed: %s", got)
 	}
 
-	run("window", "BEGIN")
+	run(windowTab, "BEGIN")
 	c.Color, c.Emphasize, c.Hidden = "red", true, true
 	if _, err := b.SaveConnection(c, nil); err != nil {
 		t.Fatal(err)
 	}
-	run("window", "ROLLBACK") // fails if the new look ended the session
-	b.CloseTab("window")
+	run(windowTab, "ROLLBACK") // fails if the new look ended the session
+	b.CloseTab(windowTab)
 	if len(b.results) != 0 || len(b.sessions) != 0 {
 		t.Errorf("left over: %d results, %d sessions", len(b.results), len(b.sessions))
 	}

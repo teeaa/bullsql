@@ -16,6 +16,7 @@ import (
 )
 
 var mysqlSyntax = syntax{
+	reserved: mysqlReserved, words: mysqlWords,
 	tokens:    tokenRE([]string{dashComment, blockComment, hashComment}, []string{escapedString, doubleQuoteStr}, []string{backtickName}),
 	backticks: true, backslashes: true, mysqlComments: true, delimiters: true,
 }

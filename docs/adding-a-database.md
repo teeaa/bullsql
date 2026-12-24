@@ -1,13 +1,13 @@
 # Adding a new database type
 
-A database type lives in two places: one Go file in `internal/db`, and one entry in `frontend/src/lib/engines.ts`. Shared code never checks which database it has. If you find yourself writing `if engine == …` there, add a method or a field instead.
+A database type lives in two places: one Go file in `internal/db`, and one entry in `engines.go`. Shared code never checks which database it has. If you find yourself writing `if engine == …` there, add a method or a field instead.
 
 | What | Where |
 |---|---|
 | The list of types | `engines` in `internal/db/db.go` |
 | How to connect, query, and read and change tables | `dialect` in `internal/db/dialect.go`, or `Conn` and `Session` in `db.go` |
 | How to read its SQL | `syntax` in `internal/db/split.go` |
-| What the app shows | `Engine` in `frontend/src/lib/engines.ts` |
+| What the app shows | `engineInfo` in `engines.go` |
 
 ## 1. Choose an interface
 
@@ -75,11 +75,11 @@ Example: {openWith(func() dialect { return exampleDialect{} }), exampleSyntax},
 
 The constant's value is saved in people's connections, so never change it later. The driver goes into `go.mod` with the next `task build`.
 
-## 5. Add it to the frontend
+## 5. Add it to the interface
 
-Add an entry to `engines` in `frontend/src/lib/engines.ts`, under the same name as the Go constant. TypeScript lists the required fields, and the comments on `Engine` explain them. Set `formatter` if [sql-formatter](https://github.com/sql-formatter-org/sql-formatter) has a dialect for the database. Two decide most of what the app shows:
+Add an entry to `engineList` in `engines.go`, with the constant as its `id`. The comments on `engineInfo` explain the fields. Two decide most of what the app shows:
 
-- `form` picks the fields of the connection dialog. If none of the forms fits, add one in `ConnectionDialog.tsx`, and a line to `defaultName` in `lib/api.ts`. A new field on `Connection` also has to be added in Go, followed by `task common:generate:bindings`. Never put a secret there: it is saved as plain text. Use the password, which goes into the keychain.
+- `form` picks the fields of the connection dialog. If none of the forms fits, add one to `editConnection` and `missing` in `dialogs.go`, and to `address` in `text.go`. Never put a secret into a new field of `Connection`: it is saved as plain text. Use the password, which goes into the keychain.
 - `schemas` is `"schemas"` when one connection reaches several schemas in one database, like PostgreSQL. The export then offers "All schemas", which `dump` receives as an empty `req.Schema`. It is `"databases"` when a connection can switch between databases, like MySQL, and `"none"` when there is nothing to choose.
 
 ## 6. Test it

@@ -2,12 +2,12 @@
 
 ## Run it
 
-BullSQL is built with Go, [Wails 3](https://v3.wails.io), React, TypeScript, Tailwind CSS and shadcn/ui.
+BullSQL is written in Go with [Wails 3](https://v3.wails.io). Its interface uses FluidUI, the experimental toolkit in Wails that draws on the GPU, so there is no web frontend. [WAILS3_2-MIGRATION.md](WAILS3_2-MIGRATION.md) explains how it works and what to watch out for.
 
-You need Go 1.27, Node, [Task](https://taskfile.dev), and the Wails command line tool:
+You need Go 1.27, [Task](https://taskfile.dev), and the Wails command line tool:
 
 ```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 ```
 
 ```bash
@@ -59,7 +59,17 @@ task lint
 
 `task test:db` also tests against real servers. It starts throwaway databases in Docker and removes them afterwards. They use the same ports as the sample databases, so run `task db-stop` first.
 
-`task test` and `task lint` cover both halves of the app. For one half, use `test-frontend`, `test-backend`, `lint-frontend` or `lint-backend`.
+## See it without clicking
+
+```bash
+task shot -- --dark
+```
+
+This draws the first window to `bin/shot.png` without opening it. To click and type from a script or an AI agent, build with `task build DEV=true` and start the app with an address for its automation server:
+
+```bash
+BULLSQL_DATA_DIR=/tmp/bullsql WAILS_FLUIDUI_MCP=127.0.0.1:7799 ./bin/bullsql
+```
 
 ## Adding a new database type
 
