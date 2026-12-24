@@ -99,3 +99,18 @@ func TestBody(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestReadsStdin(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"COPY users FROM stdin": true,
+		"-- note\ncopy public.users (id, name)\nfrom STDIN (FORMAT csv)": true,
+		"COPY users FROM '/tmp/stdin'":                                   false,
+		"COPY users TO stdout":                                           false,
+		"COPY (SELECT 'from stdin') TO stdout":                           false,
+		"SELECT 1 AS copy FROM stdin":                                    false,
+	} {
+		if got := readsStdin(stmt); got != want {
+			t.Errorf("%s: got %v", stmt, got)
+		}
+	}
+}

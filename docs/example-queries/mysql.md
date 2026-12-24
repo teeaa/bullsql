@@ -46,7 +46,7 @@ JOIN orders o ON o.user_id = u.id
 JOIN order_items i ON i.order_id = o.id
 WHERE o.status <> 'cancelled'
 GROUP BY u.country
-HAVING COUNT(DISTINCT o.id) > 100
+HAVING COUNT(DISTINCT o.id) > 120
 ORDER BY revenue DESC;
 ```
 

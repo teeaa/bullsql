@@ -112,10 +112,7 @@ func (s *sqlSession) exec(ctx context.Context, stmt string) (rows int, err error
 	return rows, err
 }
 
-var (
-	copyRE = regexp.MustCompile(`(?is)^copy\s.*\sfrom\s+stdin`)
-	txRE   = regexp.MustCompile(`(?i)^(begin|start|commit|end)(\s+(tran|transaction|work|immediate|exclusive|deferred))?$`)
-)
+var txRE = regexp.MustCompile(`(?i)^(begin|start|commit|end)(\s+(tran|transaction|work|immediate|exclusive|deferred))?$`)
 
 // importSQL runs a file in one transaction where the engine allows it.
 func (s *sqlSession) importSQL(ctx context.Context, r io.Reader, req TransferRequest, progress func(int64)) error {
@@ -143,12 +140,7 @@ func (s *sqlSession) importSQL(ctx context.Context, r io.Reader, req TransferReq
 		if len(stmt.Text) < 200 && atomic && txRE.MatchString(strings.Join(strings.Fields(stmt.body()), " ")) {
 			continue // the whole file already is one transaction
 		}
-		if firstWord(stmt.Text) == "COPY" && copyRE.MatchString(stmt.body()) {
-			err = errors.New("the file contains COPY … FROM stdin data, which only psql can read. Create it with pg_dump --inserts instead.")
-		} else {
-			_, err = s.exec(ctx, stmt.Text)
-		}
-		if err != nil {
+		if _, err := s.exec(ctx, stmt.Text); err != nil {
 			outcome := "Nothing was imported."
 			if !atomic {
 				outcome = fmt.Sprintf("The %d statements before it were already applied, because this database cannot undo them.", n-1)

@@ -88,7 +88,7 @@ DELETE FROM "shop-orders" WHERE email = 'example@example.com' AND orderedAt = '2
 
 By DynamoDB:
 
-- `JOIN`, `GROUP BY`, `COUNT` and `SUM`, `DISTINCT`, subqueries and `LIMIT`. To read fewer items, set the row limit in BullSQL's settings.
+- `JOIN`, `GROUP BY`, `COUNT` and `SUM`, `DISTINCT`, subqueries and `LIMIT`. To read fewer items, set **Row limit** in Settings.
 - `ORDER BY` anything but a key, or without the partition key in `WHERE`.
 - `LIKE`. Use `begins_with` and `contains`, which care about case.
 - `UPDATE` or `DELETE` of several items. Each statement changes the one item whose full key is in `WHERE`, and `INSERT` fails if the key exists.

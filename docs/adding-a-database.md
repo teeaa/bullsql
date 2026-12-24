@@ -91,4 +91,4 @@ Add an entry to `engines` in `frontend/src/lib/engines.ts`, under the same name 
 5. Run `task db-stop`, `task test:db`, `task test`, `task lint` and `task build`.
 6. Try it in the app with `task dev`: connect, cancel a slow query, edit a row, change a table, and export and import.
 
-Then add it to the lists in `README.md`, `DEVELOPMENT.md` and `CLAUDE.md`.
+Then add it to the lists in `README.md`, `DEVELOPMENT.md` and `CLAUDE.md`, and write its examples in `docs/example-queries`.

@@ -44,7 +44,7 @@ JOIN orders o ON o.user_id = u.id
 JOIN order_items i ON i.order_id = o.id
 WHERE o.status <> 'cancelled'
 GROUP BY u.country
-HAVING count(DISTINCT o.id) > 100
+HAVING count(DISTINCT o.id) > 200
 ORDER BY revenue DESC;
 ```
 
@@ -142,5 +142,6 @@ WHERE NOT EXISTS (
 ## Not supported
 
 - One query cannot use both `shop` and `bookclub`. PostgreSQL opens one database per connection, so add a connection for each.
-- `COPY … FROM stdin` and most `psql` commands, such as `\d`, do not work. Use the import, the sidebar and the table designer.
+- `COPY … FROM stdin` needs data that only `psql` can send. Import a file instead.
+- `psql` commands such as `\d` do not work. The sidebar and the table designer show the same.
 - After an error in a transaction, PostgreSQL refuses every statement until you run `ROLLBACK`.
