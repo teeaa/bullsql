@@ -44,9 +44,7 @@ type Settings struct {
 	Theme          string `json:"theme"`   // system, light or dark
 	Density        string `json:"density"` // compact or comfortable
 	FontSize       int    `json:"fontSize"`
-	WrapLines      bool   `json:"wrapLines"`
-	SyntaxTheme    string `json:"syntaxTheme"` // see index.css
-	Font           string `json:"font"`        // of the editor; empty for the system's
+	SyntaxTheme    string `json:"syntaxTheme"` // see schemes in editor.go
 	RowLimit       int    `json:"rowLimit"`    // of queries; 0 for none
 	PageSize       int    `json:"pageSize"`    // when browsing a table; 0 for every row
 	Notify         bool   `json:"notify"`      // when a long query ends in the background

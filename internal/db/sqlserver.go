@@ -20,6 +20,7 @@ import (
 )
 
 var mssqlSyntax = syntax{
+	reserved: mssqlReserved, words: mssqlWords,
 	tokens:   tokenRE([]string{dashComment, blockComment}, []string{plainString}, []string{quotedName, bracketName}),
 	brackets: true, nestedComments: true, batches: true,
 	endsHere: func(s *Splitter) bool {

@@ -14,6 +14,7 @@ import (
 )
 
 var sqliteSyntax = syntax{
+	reserved: sqliteReserved, words: sqliteWords,
 	tokens:    tokenRE([]string{dashComment, blockComment}, []string{plainString}, []string{quotedName, backtickName, bracketName}),
 	backticks: true, brackets: true,
 	endsHere: func(s *Splitter) bool { // a trigger holds statements of its own

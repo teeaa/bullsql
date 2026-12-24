@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend:
-    name: Backend tests
+  tests:
+    name: Tests
     # Same platform as the macOS release build, so Wails needs no extra system packages.
     # It has no Docker, so only the SQLite tests run. `task test:db` covers the other databases.
     runs-on: macos-latest
@@ -36,31 +36,4 @@ jobs:
           repo-token: ${{ github.token }}
 
       - name: Run Go tests
-        run: task test-backend
-
-  frontend:
-    name: Frontend tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Set up Task
-        uses: arduino/setup-task@v2
-        with:
-          version: 3.x
-          repo-token: ${{ github.token }}
-
-      - name: Run frontend tests
-        run: task test-frontend
-
-      - name: Type check and build
-        run: task common:frontend:run SCRIPT=build
+        run: task test

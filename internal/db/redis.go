@@ -21,7 +21,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var redisSyntax = syntax{lines: true, risk: redisRisk}
+var redisSyntax = syntax{lines: true, risk: redisRisk, words: redisWords}
 
 type redisConn struct {
 	address, user, password string

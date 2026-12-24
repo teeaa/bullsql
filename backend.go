@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,14 +14,13 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"bullsql/internal/db"
 	"bullsql/internal/store"
 )
 
-// Backend is what the frontend can call. Its exported methods become bindings.
+// Backend does the work behind the interface. Its methods may be slow, so the interface calls most of them through screen.work.
 type Backend struct {
 	store *store.Store
 
@@ -343,20 +341,14 @@ func (b *Backend) ReleaseResults(ids []string) {
 	}
 }
 
-// OpenResultWindow opens a window with an editor of its own that starts with this result.
-func (b *Backend) OpenResultWindow(id, title string) error {
+// shareResult gives a result to a new window. The window is a tab of its own, so closing either one leaves the other alone.
+func (b *Backend) shareResult(id string) (share, tabID, connectionID string, err error) {
 	r, err := b.result(id)
 	if err != nil {
-		return err
+		return "", "", "", err
 	}
-	// The window is a tab of its own, so closing either one leaves the other alone.
 	r.tabID = rand.Text()
-	query := url.Values{"result": {b.hold(r)}, "tab": {r.tabID}, "connection": {r.connectionID}, "title": {title}}
-	w := application.Get().Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: title, Width: 1000, Height: 700, URL: "/?" + query.Encode(),
-	})
-	w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { b.CloseTab(r.tabID) })
-	return nil
+	return b.hold(r), r.tabID, r.connectionID, nil
 }
 
 // CopyJSON puts the chosen rows and columns on the clipboard. An empty list means all.
@@ -492,11 +484,11 @@ func (b *Backend) ApplyTable(ctx context.Context, connectionID string, statement
 // Import and export
 
 type ExportResult struct {
-	Path  string   `json:"path"`  // empty if the user backed out
-	Notes []string `json:"notes"` // what the file does not contain
+	Path  string   // empty if the user backed out
+	Notes []string // what the file does not contain
 }
 
-func (b *Backend) Export(ctx context.Context, connectionID, name string, req db.TransferRequest) (ExportResult, error) {
+func (b *Backend) Export(ctx context.Context, connectionID, name string, req db.TransferRequest, progress func(int64)) (ExportResult, error) {
 	conn, err := b.conn(ctx, connectionID)
 	if err != nil {
 		return ExportResult{}, err
@@ -507,27 +499,27 @@ func (b *Backend) Export(ctx context.Context, connectionID, name string, req db.
 	}
 	ctx, done := b.task(ctx, "transfer")
 	defer done()
-	notes, err := conn.Export(ctx, path, req, reportProgress())
+	notes, err := conn.Export(ctx, path, req, sometimes(progress))
 	return ExportResult{path, notes}, err
 }
 
-func (b *Backend) Import(ctx context.Context, connectionID, path string, req db.TransferRequest) error {
+func (b *Backend) Import(ctx context.Context, connectionID, path string, req db.TransferRequest, progress func(int64)) error {
 	conn, err := b.conn(ctx, connectionID)
 	if err != nil {
 		return err
 	}
 	ctx, done := b.task(ctx, "transfer")
 	defer done()
-	return conn.Import(ctx, path, req, reportProgress())
+	return conn.Import(ctx, path, req, sometimes(progress))
 }
 
-// reportProgress sends at most ten "transfer" events a second.
-func reportProgress() func(int64) {
+// sometimes passes on at most ten numbers a second.
+func sometimes(progress func(int64)) func(int64) {
 	var last time.Time
 	return func(n int64) {
 		if now := time.Now(); now.Sub(last) > 100*time.Millisecond {
 			last = now
-			application.Get().Event.Emit("transfer", n)
+			progress(n)
 		}
 	}
 }

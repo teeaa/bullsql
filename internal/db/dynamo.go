@@ -24,6 +24,7 @@ import (
 )
 
 var dynamoSyntax = syntax{
+	reserved: standardReserved, words: standardWords,
 	tokens:    tokenRE([]string{dashComment, blockComment}, []string{plainString}, []string{quotedName}),
 	backticks: true,
 }

@@ -85,7 +85,7 @@ You see the SQL first, and exactly that SQL runs. You can also open it in a quer
 
 ## Themes
 
-Light, dark, or whatever your system uses, with seven colour schemes for the editor: Default, GitHub, One, Solarized, Dracula, Monokai and Nord. You can also change the font, the text size and the spacing.
+Light, dark, or whatever your system uses, with seven colour schemes for the editor: Default, GitHub, One, Solarized, Dracula, Monokai and Nord. You can also change the text size and the spacing.
 
 ![The same query in light and dark versions of the editor colours](assets/themes.png)
 
@@ -138,6 +138,8 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - In Redis, **Modify…** works for strings and for the rows of an `HGETALL`. Other values need a command, and keys cannot be imported or exported.
 - The Redis sidebar is made from the first 100,000 keys and holds about 1,000 groups. Every key can still be found under `*` or with a command.
 - A Redis connection opens one database, and does not follow a cluster to its other nodes. `SUBSCRIBE` and `MONITOR` are not supported.
+- **Format Query** leaves queries with Postgres `$$` strings alone, as well as scripts with `DELIMITER` or `GO`.
+- Long lines in the editor always wrap, and the editor has no search.
 - Settings have no row limit by default, so a query or table with millions of rows is loaded into memory in full.
 
 ## Development
