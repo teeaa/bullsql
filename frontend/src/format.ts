@@ -12,7 +12,8 @@ function format(engine: string, text: string, options: Partial<FormatOptionsWith
 /** Puts each part of a query on lines of its own. */
 export function formatQuery(engine: string, text: string) {
   // The formatter takes these for SQL and would join them with their neighbours.
-  if (/^\s*delimiter\s/im.test(text)) throw new Error("SQL with DELIMITER lines cannot be formatted. Select only the queries between them.");
+  const line = /^\s*(delimiter(?=\s)|go(?=\s*(?:--.*)?$))/im.exec(text)?.[1].toUpperCase();
+  if (line) throw new Error(`SQL with ${line} lines cannot be formatted. Select only the queries between them.`);
   return format(engine, text);
 }
 

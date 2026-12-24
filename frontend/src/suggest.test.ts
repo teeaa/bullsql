@@ -31,6 +31,8 @@ test("suggests by context", () => {
   assert.deepEqual(labels("select * from orders where id = 'a from' or|"), ["ORDER"]);
   assert.deepEqual(labels("select o.| from orders o join users on true"), ["id", "user_id", "from_date"]);
   assert.deepEqual(labels("select * from audit.|"), ["user_log"]);
+  assert.deepEqual(labels("select * from [audit].|"), ["user_log"]);
+  assert.deepEqual(labels("select [m n].| from [public].[menus] [m n]"), ["title"]);
   assert.deepEqual(labels("insert into users (e|"), ["email"]);
   assert.deepEqual(labels("update users s|"), ["SELECT", "SET", "SELF"]);
   assert.deepEqual(labels("select * from orders order by |"), []);

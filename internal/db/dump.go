@@ -93,7 +93,7 @@ func (d *dump) data(from, insert string, literals []string) {
 	for i := range cells {
 		into[i] = &cells[i]
 	}
-	size := 0 // of the current INSERT
+	size, count := 0, 0 // of the current INSERT
 	for rows.Next() && d.err == nil {
 		if d.err = rows.Scan(into...); d.err != nil {
 			return
@@ -112,9 +112,9 @@ func (d *dump) data(from, insert string, literals []string) {
 			sep = ", "
 		}
 		d.printf(")")
-		if size > 500_000 {
+		if count++; size > 500_000 || count == 1000 { // SQL Server takes no more rows than that
 			d.printf(";\n")
-			size = 0
+			size, count = 0, 0
 		}
 		d.rows++
 		d.progress(d.rows)

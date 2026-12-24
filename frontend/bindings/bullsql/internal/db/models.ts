@@ -224,7 +224,7 @@ export interface TableDef {
  */
 export interface TransferRequest {
     /**
-     * empty: every schema (Postgres only)
+     * empty: every schema, for engines that have them
      */
     "schema": string;
 

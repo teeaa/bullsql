@@ -114,7 +114,7 @@ func (s *sqlSession) exec(ctx context.Context, stmt string) (rows int, err error
 
 var (
 	copyRE = regexp.MustCompile(`(?is)^copy\s.*\sfrom\s+stdin`)
-	txRE   = regexp.MustCompile(`(?i)^(begin|start|commit|end)(\s+(transaction|work|immediate|exclusive|deferred))?$`)
+	txRE   = regexp.MustCompile(`(?i)^(begin|start|commit|end)(\s+(tran|transaction|work|immediate|exclusive|deferred))?$`)
 )
 
 // importSQL runs a file in one transaction where the engine allows it.
@@ -195,7 +195,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 	if err != nil {
 		return err
 	}
-	binary := make([]bool, len(header))
+	binary, cols := make([]bool, len(header)), make([]ColumnDef, len(header))
 	for i, name := range header {
 		find := func(same func(string) bool) int {
 			return slices.IndexFunc(def.Columns, func(col ColumnDef) bool { return same(col.Name) })
@@ -207,12 +207,17 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 		if at < 0 {
 			return fmt.Errorf("the table has no column named %q. The first line of the file must hold column names.", name)
 		}
-		header[i] = def.Columns[at].Name
+		header[i], cols[i] = def.Columns[at].Name, def.Columns[at]
 		binary[i] = c.dialect.isBinary(def.Columns[at].Type) || def.Columns[at].Type == "" // SQLite allows columns without a type
 	}
 
 	if _, err := s.exec(ctx, c.dialect.begin()); err != nil {
 		return err
+	}
+	if before := c.dialect.beforeRows(c.table(req.Schema, table), cols); before != "" {
+		if _, err := s.exec(ctx, before); err != nil {
+			return err
+		}
 	}
 	insert := "INSERT INTO " + c.table(req.Schema, table) + " (" + c.idents(header) + ") VALUES "
 	batch := max(1, min(500, c.dialect.maxParameters()/len(header)))
@@ -238,7 +243,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 		}
 		q.WriteString(")")
 		if _, err := s.conn.ExecContext(ctx, q.String(), args...); err != nil {
-			return fmt.Errorf("rows %d to %d: %w\nNothing was imported.", n-int64(rows)+1, n, pgError(err, "", 0))
+			return fmt.Errorf("rows %d to %d: %w\nNothing was imported.", n-int64(rows)+1, n, mssqlError(pgError(err, "", 0)))
 		}
 		args = args[:0]
 		progress(n)
@@ -256,6 +261,9 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 			var arg any = cell
 			if cell == "" && req.EmptyAsNull {
 				arg = nil
+				if binary[i] {
+					arg = []byte(nil) // SQL Server does not take a NULL that is text here
+				}
 			} else if digits, ok := strings.CutPrefix(cell, "0x"); ok && binary[i] {
 				if b, err := hex.DecodeString(digits); err == nil {
 					arg = b

@@ -21,12 +21,12 @@ const beforeTable = list("FROM JOIN INTO UPDATE TABLE TRUNCATE");
 const clauses = list("SELECT FROM JOIN INTO UPDATE TABLE TRUNCATE WHERE ON SET BY HAVING VALUES LIMIT OFFSET USING AND OR NOT IN IS LIKE BETWEEN CASE WHEN THEN ELSE DISTINCT RETURNING UNION ALL");
 const afterTables = /[()]|\b(?:select|from|join|where|on|set|values|left|right|inner|outer|full|cross|natural|group|order|having|limit|offset|union|using|returning|default)\b/i;
 const reserved = list("user order group table select from where limit default check references column constraint primary index key values set to");
-const quoted = `(?:"[^"]+"|\`[^\`]+\`|[\\p{L}\\d_$]+)`;
+const quoted = `(?:"[^"]+"|\`[^\`]+\`|\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}\\d_$]+)`;
 
 /** Whether a name means the same with and without quotes. */
 export const isPlain = (engine: string, name: string) => /^[\p{L}_][\p{L}\d_$]*$/u.test(name) && !reserved.has(name.toLowerCase()) && !(engines[engine]?.lowersNames && name !== name.toLowerCase());
 
-const bare = (name: string) => name.replace(/^["`]|["`]$/g, "");
+const bare = (name: string) => (name.startsWith("[") ? name.slice(1, -1).replaceAll("]]", "]") : name.replace(/^["`]|["`]$/g, ""));
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** The tables a statement uses, with the names it uses for them. */

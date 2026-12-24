@@ -56,7 +56,7 @@ const (
 	escapedString  = `'(?:\\.|[^'\\])*'`
 	backtickName   = "`(?:[^`]|``)*`"
 	quotedName     = `"(?:[^"]|"")*"`
-	bracketName    = `\[[^\]]*\]`
+	bracketName    = `\[(?:[^\]]|\]\])*\]`
 	dashComment    = `--[^\n]*`
 	hashComment    = `#[^\n]*`
 	blockComment   = `/\*.*?\*/`
@@ -103,6 +103,44 @@ func tokens(engine, stmt string) []token {
 // returns "". It is a safety net and not a parser, so it can miss things.
 func Risk(engine, stmt string) string {
 	t := tokens(engine, stmt)
+	if !engines[engine].syntax.batches {
+		return risk(t)
+	}
+	var words []string
+	for _, w := range t[:min(len(t), 4)] {
+		words = append(words, w.upper)
+	}
+	if createsModule(words) { // which does not run its body
+		return ""
+	}
+	for _, part := range batchParts(t) {
+		if found := risk(part); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+// batchParts cuts a T-SQL batch where a statement that Risk has to judge by
+// itself begins, because nothing has to stand between two statements.
+func batchParts(t []token) [][]token {
+	var out [][]token
+	from := 0
+	for i := 1; i < len(t); i++ {
+		// These words mean something else in ON DELETE, FOR UPDATE, GRANT DELETE,
+		// WHEN MATCHED THEN UPDATE, @delete, UPDATE STATISTICS and ALTER TABLE … DROP COLUMN.
+		if t[i].group != 0 || !t[i].is("SELECT", "UPDATE", "DELETE", "DROP", "TRUNCATE", "ALTER", "CREATE") ||
+			t[i-1].is("ON", "FOR", "GRANT", "DENY", "REVOKE", "THEN", ",", "@", "#") ||
+			i+1 < len(t) && (t[i].is("UPDATE") && t[i+1].is("STATISTICS") || t[i].is("DROP") && t[i+1].is("COLUMN", "CONSTRAINT", "MEMBER")) {
+			continue
+		}
+		out = append(out, t[from:i])
+		from = i
+	}
+	return append(out, t[from:])
+}
+
+func risk(t []token) string {
 	if len(t) == 0 {
 		return ""
 	}
@@ -162,6 +200,13 @@ func sourceTable(engine, stmt string) []string {
 	}
 	if !is("SELECT") {
 		return nil
+	}
+	if len(t) > 2 && t[1].is("TOP") { // T-SQL's LIMIT: TOP 5 or TOP (5)
+		if t[2].is("(") && len(t) > 4 && t[4].is(")") {
+			t = slices.Concat(t[:1], t[5:])
+		} else if t[2].kind == 'w' && t[2].name(engine) == "" {
+			t = slices.Concat(t[:1], t[3:])
+		}
 	}
 	for first := true; first || is(","); first = false {
 		t = t[1:] // SELECT or a comma

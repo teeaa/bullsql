@@ -49,6 +49,8 @@ The other methods have a default in `standard`. Read through them and replace th
 | `undoesTableChanges` | `true`: `CREATE` and `ALTER` can be rolled back |
 | `checkTable` | Allows everything |
 | `createTable`, `createIndex`, `foreignKeySQL` | Standard SQL |
+| `renameColumn` | `ALTER TABLE … RENAME COLUMN` |
+| `beforeRows` | No statement before imported CSV rows |
 | `beforeImport` | Does nothing |
 
 To extend a default instead of replacing it, call it: `standard{}.literal(v)`.
@@ -88,22 +90,3 @@ Add an entry to `engines` in `frontend/src/lib/engines.ts`, under the same name 
 6. Try it in the app with `task dev`: connect, cancel a slow query, edit a row, change a table, and export and import.
 
 Then add it to the lists in `README.md`, `DEVELOPMENT.md` and `CLAUDE.md`.
-
-## Example: what SQL Server would need
-
-It has a `database/sql` driver, `github.com/microsoft/go-mssqldb`, so it would be a `dialect`. These are the differences to expect. Check them against its documentation when you write it.
-
-| Part | Difference |
-|---|---|
-| `ident` | `[name]`, with `]` doubled. `bracketName` and the splitter do not know doubled brackets yet, because SQLite has none. |
-| `literal` | `N'text'` and `0x00ff`. Booleans are `1` and `0`. |
-| `placeholder` | `@p1` |
-| `maxParameters` | The server allows 2100, and the driver needs a few of those. |
-| `begin` | `BEGIN TRANSACTION`, because `BEGIN` alone opens a block. `txRE` in `transfer.go` skips a bare `BEGIN` in imported files, so it has to change too. |
-| `page` | `OFFSET … ROWS FETCH NEXT … ROWS ONLY`, which needs an `ORDER BY`. Use `ORDER BY (SELECT NULL)` when `order` is empty. |
-| `isBinary` | `BIT` is a boolean here. |
-| `stream` | `SELECT @@ROWCOUNT` gives the affected rows. |
-| `plan` | Renames go through `sp_rename`, and a default is a constraint that has to be dropped by name. |
-| `syntax` | `brackets` and `nestedComments`. Scripts are split by lines that say `GO`, which needs a new field, and procedures need an `endsHere`. |
-| `engines.ts` | `form: "server"`, `port: 1433`, `schemas: "schemas"`, `home: "dbo"`, `dialect: MSSQL` from `@codemirror/lang-sql`, `quotes: ["[", "]"]` |
-| `suggest.ts` | `quoted` and `bare` only know double quotes and backticks. |

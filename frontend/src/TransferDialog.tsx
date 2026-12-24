@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Field } from "@/ConnectionDialog";
 import { useApp } from "@/context";
 import { Backend, type Connection, count, errorText } from "@/lib/api";
-import { engines } from "@/lib/engines";
+import { engines, homeSchema } from "@/lib/engines";
 import { Mark } from "@/Mark";
 
 export interface Transfer {
@@ -53,7 +53,7 @@ export function TransferDialog({ kind, connection, schema: startSchema, table: s
   const format = json ? "json" : importing ? (/\.csv$/i.test(path) ? "csv" : "sql") : exportFormat;
   const single = format !== "sql"; // CSV and JSON hold one table
   const allowAll = grouping === "schemas" && !single && !importing;
-  const schema = chosenSchema || (allowAll ? everything : (list.find((s) => s.name === "public" || s.name === connection.database) ?? list[0])?.name) || "";
+  const schema = chosenSchema || (allowAll ? everything : (list.find((s) => s.name === homeSchema(connection)) ?? list[0])?.name) || "";
   const options = (list.find((s) => s.name === schema)?.tables ?? []).filter((t) => !t.view);
   const pickSchema = grouping !== "none" && !(importing && format === "sql" && grouping === "schemas");
   const ready = (!importing || path !== "") && (!single || options.some((t) => t.name === table));

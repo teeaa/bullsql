@@ -18,7 +18,8 @@ type TableDef struct {
 	Indexes     []IndexDef   `json:"indexes"`
 	ForeignKeys []ForeignKey `json:"foreignKeys"`
 
-	pkName string // Postgres
+	pkName string // Postgres and SQL Server
+	pkKind string // SQL Server: CLUSTERED or NONCLUSTERED, or empty if making the key again would lose options
 	// SQLite only: why the table cannot be rebuilt, and what a rebuild must restore.
 	noRebuild string
 	triggers  []string
@@ -34,7 +35,8 @@ type ColumnDef struct {
 	Locked   string `json:"locked"` // why the designer cannot change it, or empty
 
 	// MySQL drops whatever MODIFY COLUMN does not repeat.
-	collation, onUpdate, comment string
+	collation, onUpdate, comment string // SQL Server uses the first too
+	defaultName                  string // SQL Server, where a default is a constraint
 }
 
 type IndexDef struct {

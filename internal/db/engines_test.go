@@ -16,9 +16,10 @@ import (
 // SQLite tests always run. The others need `task test:db`, which starts the
 // databases in docker-compose.yml.
 var servers = map[string]Connection{
-	"postgres": {Engine: Postgres, Host: "127.0.0.1", Port: 54329, User: "postgres", TLS: "prefer"},
-	"mysql":    {Engine: MySQL, Host: "127.0.0.1", Port: 33069, User: "root", TLS: "prefer"},
-	"mariadb":  {Engine: MySQL, Host: "127.0.0.1", Port: 33079, User: "root", TLS: "disable"},
+	"postgres":  {Engine: Postgres, Host: "127.0.0.1", Port: 54329, User: "postgres", TLS: "prefer"},
+	"mysql":     {Engine: MySQL, Host: "127.0.0.1", Port: 33069, User: "root", TLS: "prefer"},
+	"mariadb":   {Engine: MySQL, Host: "127.0.0.1", Port: 33079, User: "root", TLS: "disable"},
+	"sqlserver": {Engine: SQLServer, Host: "127.0.0.1", Port: 14339, User: "sa", TLS: "prefer"},
 }
 
 func open(t *testing.T, c Connection) *sqlConn {
@@ -50,6 +51,11 @@ func fresh(t *testing.T, name string, n int) []*sqlConn {
 		if _, err := admin.db.Exec("CREATE DATABASE " + c.Database); err != nil {
 			t.Fatal(err)
 		}
+		if c.Engine == SQLServer { // or reading would wait for the transactions of other sessions
+			if _, err := admin.db.Exec("ALTER DATABASE " + c.Database + " SET READ_COMMITTED_SNAPSHOT ON"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		conn := open(t, c)
 		t.Cleanup(func() {
 			conn.Close()
@@ -63,7 +69,7 @@ func fresh(t *testing.T, name string, n int) []*sqlConn {
 }
 
 func eachEngine(t *testing.T, test func(t *testing.T, name string)) {
-	for _, name := range []string{"sqlite", "postgres", "mysql", "mariadb"} {
+	for _, name := range []string{"sqlite", "postgres", "mysql", "mariadb", "sqlserver"} {
 		t.Run(name, func(t *testing.T) {
 			if name != "sqlite" && os.Getenv("BULLSQL_TEST_DB") == "" {
 				t.Skip("run with task test:db")
@@ -113,11 +119,15 @@ func rowsJSON(t *testing.T, r *Result) string {
 func TestSessionKeepsStateAndLimits(t *testing.T) {
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]
-		runAll(t, c, "CREATE TABLE t (id INT PRIMARY KEY); INSERT INTO t WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 900) SELECT i FROM n")
+		fill := "INSERT INTO t WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 900) SELECT i FROM n"
+		if c.engine == SQLServer {
+			fill = "INSERT INTO t SELECT value FROM GENERATE_SERIES(1, 900)"
+		}
+		runAll(t, c, "CREATE TABLE t (id INT PRIMARY KEY); "+fill)
 		a, b := c.Session(), c.Session()
 		defer b.Close()
 
-		run(t, a, "BEGIN")
+		run(t, a, c.dialect.begin())
 		if r := run(t, a, "DELETE FROM t WHERE id > 800"); r.Affected != 100 || len(r.Columns) != 0 {
 			t.Errorf("affected %d, columns %v", r.Affected, r.Columns)
 		}
@@ -167,6 +177,8 @@ func schemaName(c *sqlConn) string {
 		return "public"
 	case SQLite:
 		return "main"
+	case SQLServer:
+		return "dbo"
 	}
 	return c.database
 }
@@ -176,11 +188,16 @@ func TestCancelStopsTheQueryAndKeepsTheSession(t *testing.T) {
 		c := fresh(t, name, 1)[0]
 		s := c.Session()
 		defer s.Close()
-		run(t, s, "CREATE TEMPORARY TABLE mine (x INT)")
+		create, mine := "CREATE TEMPORARY TABLE ", "mine"
+		if c.engine == SQLServer {
+			create, mine = "CREATE TABLE ", "#mine"
+		}
+		run(t, s, create+mine+" (x INT)")
 		slow := map[string]string{
-			Postgres: "SELECT pg_sleep(20)",
-			MySQL:    "SELECT count(*) FROM information_schema.collations a, information_schema.collations b, information_schema.collations c, information_schema.collations slow_query",
-			SQLite:   "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n",
+			Postgres:  "SELECT pg_sleep(20)",
+			MySQL:     "SELECT count(*) FROM information_schema.collations a, information_schema.collations b, information_schema.collations c, information_schema.collations slow_query",
+			SQLite:    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n",
+			SQLServer: "WAITFOR DELAY '00:00:20'",
 		}[c.engine]
 		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 		defer cancel()
@@ -192,7 +209,7 @@ func TestCancelStopsTheQueryAndKeepsTheSession(t *testing.T) {
 		if took := time.Since(started); took > 4*time.Second {
 			t.Errorf("took %s", took)
 		}
-		run(t, s, "SELECT * FROM mine") // still the same session
+		run(t, s, "SELECT * FROM "+mine) // still the same session
 		if c.engine == MySQL {
 			if n := run(t, s, "SELECT count(*) FROM information_schema.processlist WHERE info LIKE '%slow_query%' AND id <> CONNECTION_ID()"); cellText(n.Rows[0][0]) != "0" {
 				t.Error("the query still runs on the server")
@@ -266,6 +283,33 @@ CREATE INDEX odd_ix ON "weird ""name" (lower(t), big DESC) WHERE f > 0;
 CREATE TABLE log (x);
 CREATE TRIGGER trg AFTER INSERT ON parent BEGIN INSERT INTO log VALUES (CASE WHEN new.a > 1 THEN 'big;' ELSE 'small' END); END;
 CREATE VIEW v AS SELECT * FROM log;`,
+	SQLServer: `
+CREATE SCHEMA [Odd Schema];
+GO
+CREATE SEQUENCE shared AS int START WITH 500 INCREMENT BY 5;
+CREATE TYPE Phone FROM varchar(20);
+CREATE TABLE parent (a int, b nvarchar(20), PRIMARY KEY (a, b));
+INSERT INTO parent VALUES (1, 'x'), (2, 'y;''\');
+CREATE TABLE versions (n int, rv rowversion);
+INSERT INTO versions (n) VALUES (1);
+CREATE TABLE emptied (id int IDENTITY, x int UNIQUE);
+INSERT INTO emptied (x) VALUES (1), (2);
+DELETE FROM emptied WHERE 1 = 1;
+CREATE TABLE [Odd Schema].[weird ]]name] (
+  id bigint IDENTITY(7, 2) CONSTRAINT [pk ]]odd] PRIMARY KEY NONCLUSTERED, big bigint, num decimal(38,20), f float, r real, t nvarchar(max) CONSTRAINT [d t] DEFAULT 'a''b', old varchar(20) COLLATE Cyrillic_General_CI_AS,
+  b varbinary(max), fixed binary(3), x xml, u uniqueidentifier, m money, d date, dt datetime, dt2 datetime2, o datetimeoffset(3), tm time(0), ok bit NOT NULL DEFAULT 1, sh int DEFAULT NEXT VALUE FOR shared,
+  phone Phone, h hierarchyid, twice AS (f * 2) PERSISTED, pa int, pb nvarchar(20), va sql_variant,
+  CONSTRAINT [small f] CHECK (f < 1000), FOREIGN KEY (pa, pb) REFERENCES parent ON DELETE CASCADE);
+INSERT INTO [Odd Schema].[weird ]]name] (big, num, f, r, t, old, b, fixed, x, u, m, d, dt, dt2, o, tm, ok, phone, h, pa, pb) VALUES
+ (9223372036854775807, 123456789012345678.12345678901234567890, 0.1, 0.1, N'tab	nl
+''q'' ＇ \ ;-- /* [😀' + NCHAR(0) + N'\' + NCHAR(10) + N'x\' + NCHAR(13) + NCHAR(10) + N'GO' + NCHAR(10), N'Привет', 0x00ff27, 0x01, N'<a> <b>it''s</b></a>', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', -0.0005,
+  '2024-02-29', '2024-02-29T23:59:59.120', '2024-02-29 23:59:59.1234567', '2024-02-29 23:59:59.123 +05:30', '23:59:59', 0, '555', '/1/2/', 2, N'y;''\'),
+ (NULL, NULL, -1.2345678901234567e300, NULL, '', NULL, 0x, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, NULL, NULL, NULL, NULL);
+CREATE UNIQUE INDEX odd_ix ON [Odd Schema].[weird ]]name] (dt DESC, big) INCLUDE (d) WHERE ok = 1;
+CREATE CLUSTERED INDEX heap_no_more ON [Odd Schema].[weird ]]name] (d);
+ALTER TABLE [Odd Schema].[weird ]]name] NOCHECK CONSTRAINT [small f];
+GO
+CREATE VIEW v AS SELECT 1 AS x;`,
 }
 
 var dateLine = regexp.MustCompile(`(?m)^-- BullSQL export.*$`)
@@ -298,16 +342,19 @@ func TestExportImportRoundTrip(t *testing.T) {
 			t.Fatalf("%v\n%s", err, first)
 		}
 		if from.engine != SQLite { // so that the headers match
-			runAll(t, to, "CREATE VIEW v AS SELECT 1")
+			runAll(t, to, "CREATE VIEW v AS SELECT 1 AS x")
 		}
 		second, _ := export(t, to, filepath.Join(dir, "2.sql"), req)
 		if from.engine == Postgres { // partitions became plain tables
 			first = regexp.MustCompile(`(?m)^-- Not included: partitions.*\n`).ReplaceAllString(first, "")
 		}
+		if from.engine == SQLServer { // columns got the types that those are based on
+			first = regexp.MustCompile(`(?m)^-- Not included: user-defined types.*\n`).ReplaceAllString(first, "")
+		}
 		if first != second {
 			t.Errorf("the copy differs\n--- first\n%s\n--- second\n%s", first, second)
 		}
-		tables := []string{"parent", map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`}[from.engine]}
+		tables := []string{"parent", map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[from.engine]}
 		a, b := from.Session(), to.Session()
 		defer a.Close()
 		defer b.Close()
@@ -324,7 +371,9 @@ func TestResultsShowExactValues(t *testing.T) {
 	want := map[string][]string{
 		Postgres: {`"big": 4611686018427387903`, `"num": 12345678901234567890.12345678901234567890`, `"b": "0x00ff27"`, `"j": { "a": [ 1, null, "é" ] }`, `"d": "infinity"`, `"num": "NaN"`, `"ok": false`, `"f": "-Infinity"`},
 		MySQL:    {`"big": 18446744073709551615`, `"num": 12345678901234567890.12345678901234567890`, `"b": "0x00ff27"`, `"ts": "2024-02-29 23:59:59.123456"`, `"r": 0.1`, `"bits": "0x0801"`, `"t": ""`, `"v": null`},
-		SQLite:   {`"big": 9223372036854775807`, `"f": 0.1`, `"b": "0x00ff27"`, `"d": "2024-02-29"`, `"dt": "2024-02-29T23:59:59.120Z"`, `"twice": 0.2`},
+		SQLServer: {`"big": 9223372036854775807`, `"num": 123456789012345678.12345678901234567890`, `"f": 0.1`, `"r": 0.1`, `"b": "0x00ff27"`, `"u": "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"`, `"m": -0.0005`, `"d": "2024-02-29"`,
+			`"dt": "2024-02-29T23:59:59.12"`, `"dt2": "2024-02-29 23:59:59.1234567"`, `"o": "2024-02-29 23:59:59.123 +05:30"`, `"tm": "23:59:59"`, `"ok": false`, `"t": ""`},
+		SQLite: {`"big": 9223372036854775807`, `"f": 0.1`, `"b": "0x00ff27"`, `"d": "2024-02-29"`, `"dt": "2024-02-29T23:59:59.120Z"`, `"twice": 0.2`},
 	}
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]
@@ -336,7 +385,7 @@ func TestResultsShowExactValues(t *testing.T) {
 		for _, stmt := range Split(c.engine, awkward[c.engine]) {
 			run(t, s, stmt.Text)
 		}
-		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`}[c.engine]
+		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[c.engine]
 		got := rowsJSON(t, run(t, s, "SELECT * FROM "+table+" ORDER BY id"))
 		for _, part := range want[c.engine] {
 			if !strings.Contains(got, part) {
@@ -360,7 +409,7 @@ func TestImportFailures(t *testing.T) {
 		s := c.Session()
 		defer s.Close()
 
-		err := imp("BEGIN; CREATE TABLE half (id INT); COMMIT; INSERT INTO half VALUES (1); INSERT INTO missing VALUES (1);", TransferRequest{Format: "sql"})
+		err := imp(c.dialect.begin()+"; CREATE TABLE half (id INT); COMMIT; INSERT INTO half VALUES (1); INSERT INTO missing VALUES (1);", TransferRequest{Format: "sql"})
 		if err == nil || !strings.Contains(err.Error(), "Statement 5 failed") {
 			t.Errorf("got %v", err)
 		}

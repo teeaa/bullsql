@@ -8,10 +8,11 @@ import (
 )
 
 const (
-	Postgres = "postgres"
-	MySQL    = "mysql"
-	SQLite   = "sqlite"
-	Dynamo   = "dynamodb"
+	Postgres  = "postgres"
+	MySQL     = "mysql"
+	SQLite    = "sqlite"
+	SQLServer = "sqlserver"
+	Dynamo    = "dynamodb"
 )
 
 // Connection is a saved connection. The password is never part of it.
@@ -65,7 +66,7 @@ type BrowseRequest struct {
 
 // TransferRequest selects what to export or where to import.
 type TransferRequest struct {
-	Schema string   `json:"schema"` // empty: every schema (Postgres only)
+	Schema string   `json:"schema"` // empty: every schema, for engines that have them
 	Tables []string `json:"tables"` // empty: every table
 	Format string   `json:"format"` // sql, csv or json
 	// EmptyAsNull makes CSV import store empty fields as NULL.
@@ -101,9 +102,10 @@ type engine struct {
 
 // engines holds every database type by the name that connections are saved with.
 var engines = map[string]engine{
-	Postgres: {openWith(func() dialect { return postgresDialect{} }), postgresSyntax},
-	MySQL:    {openWith(func() dialect { return &mysqlDialect{} }), mysqlSyntax},
-	SQLite:   {openWith(func() dialect { return sqliteDialect{} }), sqliteSyntax},
+	Postgres:  {openWith(func() dialect { return postgresDialect{} }), postgresSyntax},
+	MySQL:     {openWith(func() dialect { return &mysqlDialect{} }), mysqlSyntax},
+	SQLite:    {openWith(func() dialect { return sqliteDialect{} }), sqliteSyntax},
+	SQLServer: {openWith(func() dialect { return mssqlDialect{} }), mssqlSyntax},
 	Dynamo: {func(ctx context.Context, c Connection, password string) (Conn, error) {
 		return openDynamo(ctx, c, password)
 	}, dynamoSyntax},

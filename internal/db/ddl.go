@@ -236,9 +236,9 @@ func (c *sqlConn) renameColumns(table string, have TableDef, d diff) []string {
 		from := r[0]
 		if taken[r[1]] {
 			from = fmt.Sprintf("bullsql_tmp_%d", i)
-			first = append(first, fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", table, c.ident(r[0]), c.ident(from)))
+			first = append(first, c.dialect.renameColumn(c, table, r[0], from))
 		}
-		second = append(second, fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", table, c.ident(from), c.ident(r[1])))
+		second = append(second, c.dialect.renameColumn(c, table, from, r[1]))
 	}
 	// Names freed by the first group are only free once all of it has run, and
 	// a rename whose target is itself about to be renamed has to wait for that.

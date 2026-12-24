@@ -14,6 +14,7 @@ test("names a connection by where it leads", () => {
 test("quotes names so that they cannot end early", () => {
   expect(quoteName("mysql", "a`b")).toBe("`a``b`");
   expect(quoteName("postgres", 'a"b')).toBe('"a""b"');
+  expect(quoteName("sqlserver", "a]b[")).toBe("[a]]b[]");
 });
 
 test("knows where tables need no prefix", () => {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -54,6 +55,9 @@ type syntax struct {
 	mysqlComments  bool // # starts one, -- only before a space, and the server runs /*! */
 	delimiters     bool // the DELIMITER command
 	psqlCommands   bool // a line that starts with a backslash
+	// batches is for T-SQL. A line that says GO ends a statement, and one statement can
+	// hold several, because semicolons between them are optional and variables last until GO.
+	batches bool
 	// endsHere reports whether the semicolon just read ends the statement. Nil means always.
 	endsHere func(s *Splitter) bool
 }
@@ -75,6 +79,7 @@ type Splitter struct {
 	// lastWord and afterSemicolon find the "; END ;" that closes a SQLite trigger.
 	lastWord       string
 	afterSemicolon bool
+	batch          bool // only GO ends this
 }
 
 func NewSplitter(r io.Reader, engine string) *Splitter {
@@ -178,7 +183,7 @@ func (s *Splitter) peek(text string) bool {
 func (s *Splitter) reset() {
 	s.buf.Reset()
 	s.from, s.start, s.prev, s.words, s.paren, s.depth = s.pos, -1, 0, nil, 0, 0
-	s.lastWord, s.afterSemicolon = "", false
+	s.lastWord, s.afterSemicolon, s.batch = "", false, false
 }
 
 // Next returns io.EOF after the last statement.
@@ -205,6 +210,22 @@ func (s *Splitter) Next() (Statement, error) {
 			s.reset()
 			continue
 		}
+		if s.syntax.batches && (s.prev == 0 || s.prev == '\n') {
+			if separator := s.goCommand(); separator > 0 {
+				stmt := s.finish(s.buf.String())
+				for range separator {
+					if _, err := s.read(); err != nil {
+						return Statement{}, err
+					}
+				}
+				if stmt.Start < 0 {
+					s.reset()
+					continue
+				}
+				stmt.To = s.pos
+				return stmt, nil
+			}
+		}
 		at := s.pos
 		r, err := s.read()
 		if errors.Is(err, io.EOF) && s.start >= 0 {
@@ -225,7 +246,7 @@ func (s *Splitter) Next() (Statement, error) {
 			return Statement{}, err
 		} else if comment {
 			s.prev = ' '
-			if s.start < 0 {
+			if s.start < 0 || r != '/' { // the others end with their line
 				s.prev = '\n'
 			}
 			continue
@@ -261,6 +282,11 @@ func (s *Splitter) Next() (Statement, error) {
 			err = s.until(r, escapes)
 		case r == '[' && s.syntax.brackets:
 			err = s.until(']', false)
+			for err == nil && s.peek("]") { // doubled, so the name goes on
+				if _, err = s.read(); err == nil {
+					err = s.until(']', false)
+				}
+			}
 		case r == '$' && s.syntax.dollarQuotes && !isWord(s.prev):
 			err = s.dollarQuote()
 		case r == '(':
@@ -286,6 +312,18 @@ var delimiterRE = regexp.MustCompile(`(?i)^delimiter[ \t]`)
 func (s *Splitter) delimiterCommand() bool {
 	b, _ := s.r.Peek(len("delimiter "))
 	return delimiterRE.Match(b)
+}
+
+var goRE = regexp.MustCompile(`(?i)^([ \t]*GO)[ \t]*(?:--[^\n]*)?(?:\r?\n|$)`)
+
+// goCommand returns the length of a GO that has the line to itself, or 0. "GO 5"
+// is not recognised, so that it fails instead of running once.
+func (s *Splitter) goCommand() int {
+	b, _ := s.r.Peek(64)
+	if m := goRE.FindSubmatch(b); m != nil {
+		return len(m[1])
+	}
+	return 0
 }
 
 func (s *Splitter) skipLine() (string, error) {
@@ -417,9 +455,14 @@ func (s *Splitter) word(r rune) (rune, error) {
 			w = append(w, r)
 		}
 	}
+	before := s.lastWord
 	s.lastWord = strings.ToUpper(string(w))
 	if len(s.words) < 5 {
 		s.words = append(s.words, s.lastWord)
+	}
+	if s.syntax.batches {
+		s.batch = s.batch || s.lastWord == "DECLARE" || opensBlock(before, s.lastWord) || createsModule(s.words) ||
+			len(s.words) == 1 && (s.lastWord == "IF" || s.lastWord == "WHILE")
 	}
 	if s.paren == 0 && s.createsRoutine() {
 		switch s.lastWord {
@@ -444,6 +487,19 @@ func (s *Splitter) createsRoutine() bool {
 		w = w[2:]
 	}
 	return len(w) > 1 && (w[0] == "CREATE" || w[0] == "REPLACE") && (w[1] == "FUNCTION" || w[1] == "PROCEDURE")
+}
+
+// opensBlock reports whether BEGIN starts a block, and not a transaction.
+func opensBlock(word, next string) bool {
+	return word == "BEGIN" && next != "TRAN" && next != "TRANSACTION" && next != "DISTRIBUTED"
+}
+
+// createsModule recognises T-SQL whose body is everything up to GO.
+func createsModule(w []string) bool {
+	if len(w) > 3 && w[1] == "OR" && w[2] == "ALTER" {
+		w = w[2:]
+	}
+	return len(w) > 1 && (w[0] == "CREATE" || w[0] == "ALTER") && slices.Contains([]string{"PROC", "PROCEDURE", "FUNCTION", "TRIGGER"}, w[1])
 }
 
 var identRE = regexp.MustCompile(`"[^"]*"|'[^']*'|` + "`[^`]*`" + `|\[[^\]]*\]|--[^\n]*|/\*(?s:.*?)\*/`)
