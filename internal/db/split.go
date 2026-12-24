@@ -44,8 +44,11 @@ func utf16Len(r rune) int {
 type syntax struct {
 	tokens      *regexp.Regexp // from tokenRE
 	lowersNames bool           // names without quotes become lower case, and names compare exactly
+	// risk replaces the rules of SQL in Risk, for engines without it.
+	risk func(stmt string) string
 
 	// The rest is for splitting scripts.
+	lines          bool // each line is a statement, or a comment if it starts with --
 	backticks      bool // `name`
 	brackets       bool // [name]
 	backslashes    bool // a backslash escapes in every string
@@ -189,6 +192,9 @@ func (s *Splitter) reset() {
 // Next returns io.EOF after the last statement.
 func (s *Splitter) Next() (Statement, error) {
 	s.reset()
+	if s.syntax.lines {
+		return s.nextLine()
+	}
 	for {
 		if s.start >= 0 && s.delimiter != ";" && s.peek(s.delimiter) {
 			text := s.buf.String()
@@ -300,6 +306,35 @@ func (s *Splitter) Next() (Statement, error) {
 			return Statement{}, err
 		}
 		s.prev = r
+	}
+}
+
+func (s *Splitter) nextLine() (Statement, error) {
+	for {
+		line, err := s.skipLine()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return Statement{}, err
+		}
+		end := s.pos
+		if err == nil {
+			end-- // the line break, so that a cursor after it is on the next statement
+		}
+		text := strings.TrimLeftFunc(line, unicode.IsSpace)
+		if text != "" && !strings.HasPrefix(text, "--") {
+			s.start = end
+			for _, r := range text {
+				s.start -= utf16Len(r)
+			}
+			stmt := s.finish(s.buf.String())
+			stmt.To = end
+			return stmt, nil
+		}
+		if err != nil {
+			return Statement{}, err
+		}
+		if strings.TrimSpace(s.buf.String()) == "" {
+			s.reset()
+		}
 	}
 }
 

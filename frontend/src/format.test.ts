@@ -19,6 +19,11 @@ test("changes the case of reserved words only", () => {
   expect(formatCase("mysql", "delimiter ;;\nselect 1;;")).toBe("delimiter ;;\nSELECT 1;;");
 });
 
+test("never touches Redis commands, whose lines and case matter", () => {
+  expect(() => formatQuery("redis", "get user")).toThrow("Redis commands cannot be formatted.");
+  expect(() => formatCase("redis", "get user")).toThrow("Redis commands cannot be formatted.");
+});
+
 test("leaves SQL it cannot read alone", () => {
   expect(() => formatQuery("postgres", "select (((")).toThrow("was not changed");
   expect(() => formatCase("postgres", "select (((")).toThrow("was not changed");

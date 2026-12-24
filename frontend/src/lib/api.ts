@@ -76,6 +76,6 @@ export function nextName(prefix: string, taken: string[]) {
 export const count = (n: number, one: string, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 export function summary(r: Result) {
-  const rows = r.columns.length > 0 ? `${count(r.rows.length, "row")} returned` : `${count(r.affected, "row")} affected`;
+  const rows = r.columns.length > 0 ? `${count(r.rows.length, "row")} returned` : r.affected < 0 ? "Done" : `${count(r.affected, "row")} affected`;
   return [`${rows} in ${r.durationMs.toLocaleString()} ms${r.truncated ? ", more available" : ""}`, r.notice].filter(Boolean).join(". ");
 }

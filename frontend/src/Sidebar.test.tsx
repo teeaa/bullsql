@@ -114,3 +114,14 @@ test("a clone gets the password too", async () => {
   expect(Backend.Password).toHaveBeenCalledWith("c2");
   expect(Backend.SaveConnection).toHaveBeenCalledWith({ ...connections[1], id: "", name: "two copy", lastUsed: 0 }, "hunter2");
 });
+
+test("a Redis connection offers what Redis can do", async () => {
+  const keys = [{ name: "Keys", tables: [{ name: "a\\*:*", view: false, columns: [] }] }];
+  const { app } = setup({ connections: [{ ...connection, engine: "redis", name: "cache" }], schemas: { c1: { status: "ready", schemas: keys } } });
+  fireEvent.click(screen.getByRole("button", { name: "cache" }));
+  await choose("a\\*:*", "Query this table");
+  expect(app.openQuery).toHaveBeenCalledWith("c1", 'SCAN 0 MATCH "a\\\\*:*" COUNT 1000');
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for cache" }), { key: "Enter" });
+  await screen.findByRole("menuitem", { name: "New query" });
+  expect(screen.queryByRole("menuitem", { name: "Export…" })).toBeNull();
+});

@@ -25,9 +25,11 @@ type Result struct {
 	Columns    []Column
 	Rows       [][]any // nil, bool, int64, float64, json.Number, json.RawMessage, string or []byte
 	Truncated  bool
-	Affected   int64
+	Affected   int64 // -1 if the database does not say
 	DurationMS int64
 	Notice     string
+
+	database int // the number of the one it came from, for Redis
 }
 
 type ResultView struct {

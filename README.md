@@ -10,7 +10,7 @@
 
 ![BullSQL with a script of two queries, a result tab for each, and connections to four kinds of database in the sidebar](assets/queries.png)
 
-PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DynamoDB, side by side in one window. Every tab carries the colour of its connection, so you always know whose tables you are about to trample.
+PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DynamoDB and Redis, side by side in one window. Every tab carries the colour of its connection, so you always know whose tables you are about to trample.
 
 ## Safety
 
@@ -22,7 +22,7 @@ Give each connection a colour, and emphasise the ones that matter. An emphasised
 
 ### A second chance
 
-BullSQL asks before it runs an `UPDATE` or `DELETE` without `WHERE`, a `DROP` or a `TRUNCATE`. It shows the statement and says what is wrong with it.
+BullSQL asks before it runs an `UPDATE` or `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE` or a Redis `FLUSHALL`. It shows the statement and says what is wrong with it.
 
 <p align="center">
   <img width="384" alt="Warning that an UPDATE on production changes every row because there is no WHERE" src="assets/risky-query.png" />
@@ -48,6 +48,10 @@ Query DynamoDB with PartiQL, in the same editor and with the same results. Lists
 
 ![Query on a DynamoDB table, with the items of each order shown as JSON](assets/dynamodb.png)
 
+### Commands for Redis
+
+Write Redis commands in the same editor, one on each line. The sidebar groups keys by the part before the first colon, and opening a group shows each key with its type, time to live and value.
+
 ## Tables
 
 ### Edit a row
@@ -60,7 +64,7 @@ Right-click a row and choose **Modify…**. Nothing reaches the database until y
 
 ### Design a table
 
-Create and change columns, indexes and foreign keys without looking up the `ALTER TABLE` syntax again. This works in every database except DynamoDB, whose tables have no fixed structure.
+Create and change columns, indexes and foreign keys without looking up the `ALTER TABLE` syntax again. This works in every database except DynamoDB and Redis, which have no tables with a fixed structure.
 
 ![Table designer with the columns, indexes and foreign keys of a table](assets/structure.png)
 
@@ -131,6 +135,9 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - An SQL export from SQL Server can mix old and new rows if the data changes meanwhile, unless the database has `ALLOW_SNAPSHOT_ISOLATION` turned on.
 - Imported `.sql` files have to be UTF-8. SQL Server Management Studio saves scripts as UTF-16 unless you choose otherwise.
 - A DynamoDB `SELECT` without a key condition reads the table and uses read capacity. So does opening a table, which reads all of it unless you set "Rows per page" in Settings.
+- In Redis, **Modify…** works for strings and for the rows of an `HGETALL`. Other values need a command, and keys cannot be imported or exported.
+- The Redis sidebar is made from the first 100,000 keys and holds about 1,000 groups. Every key can still be found under `*` or with a command.
+- A Redis connection opens one database, and does not follow a cluster to its other nodes. `SUBSCRIBE` and `MONITOR` are not supported.
 - Settings have no row limit by default, so a query or table with millions of rows is loaded into memory in full.
 
 ## Development

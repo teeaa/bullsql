@@ -47,9 +47,22 @@ func (postgresDialect) open(_ context.Context, c Connection, password string) (*
 	return stdlib.OpenDB(*cfg), nil
 }
 
+// readsStdin recognises COPY … FROM stdin, which would wait for data forever.
+func readsStdin(stmt string) bool {
+	if firstWord(stmt) != "COPY" {
+		return false
+	}
+	words := bareWords(stmt)
+	at := slices.Index(words, "STDIN")
+	return at > 0 && words[at-1] == "FROM"
+}
+
 const cursorPrefix = "DECLARE bullsql_cursor NO SCROLL CURSOR FOR "
 
 func (postgresDialect) stream(ctx context.Context, s *sqlSession, stmt string, limit int, onColumns func([]Column) error, onRow func([]any) error) (affected int64, err error) {
+	if readsStdin(stmt) {
+		return 0, errors.New("COPY … FROM stdin needs data that only psql can send. Import a CSV file instead, or an .sql file made with pg_dump --inserts.")
+	}
 	rawErr := s.conn.Raw(func(dc any) error {
 		conn := dc.(*stdlib.Conn).Conn()
 		pg := conn.PgConn()

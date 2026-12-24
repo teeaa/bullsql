@@ -2,8 +2,10 @@ import { type FormatOptionsWithDialect, formatDialect, sql } from "sql-formatter
 import { engines } from "@/lib/engines";
 
 function format(engine: string, text: string, options: Partial<FormatOptionsWithDialect> = {}) {
+  const { label, formatter = sql } = engines[engine] ?? {};
+  if (!formatter) throw new Error(`${label} commands cannot be formatted.`);
   try {
-    return formatDialect(text, { dialect: engines[engine]?.formatter ?? sql, ...options });
+    return formatDialect(text, { dialect: formatter, ...options });
   } catch {
     throw new Error("This SQL could not be read, so it was not changed. Check it for mistakes such as a missing bracket.");
   }

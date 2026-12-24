@@ -47,6 +47,8 @@ func TestSplit(t *testing.T) {
 		{"blocks and transactions", SQLServer, "begin tran; select 1; commit; begin transaction; if 1 = 1 begin select 1; end; select 2", []string{"begin tran", "select 1", "commit", "begin transaction", "if 1 = 1 begin select 1; end; select 2"}},
 		{"begin alone", SQLServer, "print 1 begin; select 1; end", []string{"print 1 begin; select 1; end"}},
 		{"drop if exists", SQLServer, "drop table if exists t; select 1", []string{"drop table if exists t", "select 1"}},
+		{"redis lines", Redis, "\n  SET a 'x;y'\r\n-- note\n\nMATCH /* it's\nGET a", []string{"  SET a 'x;y'", "-- note\n\nMATCH /* it's", "GET a"}},
+		{"redis comments only", Redis, "-- nothing\n\n", []string{}},
 		{"unterminated", Postgres, "select 'abc; select 2", []string{"select 'abc; select 2"}},
 	} {
 		if got := texts(Split(tc.engine, tc.in)); !reflect.DeepEqual(got, tc.want) {
@@ -83,8 +85,32 @@ func TestPick(t *testing.T) {
 	}
 }
 
+func TestPickLine(t *testing.T) {
+	const text = "SET a 😀\n-- note\nGET a\n\nGET b"
+	for at, want := range map[int]string{0: "SET a 😀", 8: "SET a 😀", 9: "-- note\nGET a", 17: "-- note\nGET a", 22: "-- note\nGET a", 24: "GET b"} {
+		if got := strings.Join(texts(Pick(Redis, text, at, at, false)), " + "); got != want {
+			t.Errorf("%d: got %q, want %q", at, got, want)
+		}
+	}
+}
+
 func TestBody(t *testing.T) {
 	if got := Split(Dynamo, "-- 😀\n/* x */ select 1;")[0].body(); got != "select 1" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestReadsStdin(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"COPY users FROM stdin": true,
+		"-- note\ncopy public.users (id, name)\nfrom STDIN (FORMAT csv)": true,
+		"COPY users FROM '/tmp/stdin'":                                   false,
+		"COPY users TO stdout":                                           false,
+		"COPY (SELECT 'from stdin') TO stdout":                           false,
+		"SELECT 1 AS copy FROM stdin":                                    false,
+	} {
+		if got := readsStdin(stmt); got != want {
+			t.Errorf("%s: got %v", stmt, got)
+		}
 	}
 }

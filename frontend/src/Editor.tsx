@@ -18,7 +18,7 @@ function language(engine: string, wrap: boolean, names: () => { schemas: Schema[
   const keywords: string[] = [];
   keywordCompletionSource(dialect, true, (label, type) => (keywords.push(label), { label, type })); // the only way to list them
   const complete: ReturnType<typeof keywordCompletionSource> = (context) => {
-    if (context.tokenBefore(notHere)) return null;
+    if (context.tokenBefore(notHere) || (engines[engine]?.lines && !context.matchBefore(/^\s*\w*/))) return null;
     const { doc } = context.state;
     const found = suggest(doc.sliceString(0, context.pos), doc.sliceString(context.pos), { ...names(), keywords, quote: (name) => (isPlain(engine, name) ? name : quoteName(engine, name)) }, context.explicit);
     return found && { ...found, filter: false }; // already filtered and in order

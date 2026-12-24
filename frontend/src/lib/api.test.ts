@@ -33,6 +33,7 @@ test("says what a query did", () => {
   expect(count(0, "row")).toBe("0 rows");
   expect(summary(result("r", [["1", "a"]], { truncated: true, notice: "Careful" }))).toBe("1 row returned in 1 ms, more available. Careful");
   expect(summary(result("r", [], { columns: [], affected: 2 }))).toBe("2 rows affected in 1 ms");
+  expect(summary(result("r", [], { columns: [], affected: -1, notice: "OK" }))).toBe("Done in 1 ms. OK");
 });
 
 test("emphasises only connections with a known colour", () => {

@@ -35,8 +35,11 @@ task db-up
 | MariaDB | `127.0.0.1:33079` |
 | SQL Server | `127.0.0.1:14339` |
 | DynamoDB | `http://127.0.0.1:18000`, region `eu-west-1`, access key and secret `test` |
+| Redis | `127.0.0.1:63799`, password `test`, leave the user empty |
 
-DynamoDB has no databases, so its tables start with `shop-` or `bookclub-` instead.
+DynamoDB has no databases, so its tables start with `shop-` or `bookclub-` instead. Redis numbers its databases: `0` is the shop and `1` is the book club.
+
+There are queries to try for [PostgreSQL](docs/example-queries/postgres.md), [MySQL and MariaDB](docs/example-queries/mysql.md), [SQL Server](docs/example-queries/sqlserver.md), [SQLite](docs/example-queries/sqlite.md), [DynamoDB](docs/example-queries/dynamodb.md) and [Redis](docs/example-queries/redis.md).
 
 The samples load only into empty servers. To load them again, run `task db-clear` first. That deletes everything in these databases.
 
