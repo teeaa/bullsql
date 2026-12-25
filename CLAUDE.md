@@ -12,6 +12,7 @@ Run everything through the `Taskfile`. Do not call `go`, `golangci-lint` or `doc
 | `task build` | Builds into `bin/` |
 | `task shot` | Draws the first window to `bin/shot.png` without opening it |
 | `task package` | Builds `bin/bullsql.app` |
+| `task release:mac VERSION=v0.3.0` | Builds the macOS app of a pushed tag and **publishes it** to that GitHub release |
 | `task lint` | golangci-lint |
 | `task test` | go test, SQLite and DuckDB only |
 | `task test:db` | The tests against every engine, in containers it removes afterwards |

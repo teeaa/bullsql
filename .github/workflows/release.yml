@@ -1,3 +1,5 @@
+# Builds the Windows app and creates the release. `task release:mac` adds the macOS app from a Mac,
+# because GitHub often has no macOS runner free.
 name: Release
 
 on:
@@ -16,17 +18,7 @@ env:
 
 jobs:
   build:
-    strategy:
-      matrix:
-        include:
-          - os: macos-latest
-            goos: darwin
-            arch: arm64
-          - os: windows-latest
-            goos: windows
-            arch: amd64
-
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     permissions:
       contents: write
     defaults:
@@ -47,28 +39,19 @@ jobs:
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      # Finder and Windows Explorer read these. They allow only numbers, so v1.2.0-beta becomes 1.2.0.
+      # Windows Explorer reads these. They allow only numbers, so v1.2.0-beta becomes 1.2.0.
       - name: Put the version in the build assets
         run: |
           number="${RELEASE_TAG#v}"
           sed -i.bak "s/^  version: .*/  version: \"${number%%-*}\"/" build/config.yml
           wails3 task common:update:build-assets
 
-      - name: Build and package the macOS app
-        if: matrix.goos == 'darwin'
-        run: |
-          wails3 task darwin:package ARCH=${{ matrix.arch }} VERSION="$RELEASE_TAG"
-          cd bin
-          ditto -c -k --keepParent bullsql.app bullsql-darwin-${{ matrix.arch }}.zip
-
       - name: Build the Windows app
-        if: matrix.goos == 'windows'
-        run: wails3 task windows:build ARCH=${{ matrix.arch }} VERSION="$RELEASE_TAG"
+        run: wails3 task windows:build ARCH=amd64 VERSION="$RELEASE_TAG"
 
-      - name: Upload the apps to the GitHub release
+      - name: Upload the app to the GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          files: |
-            bin/*.zip
-            bin/*.exe
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          files: bin/*.exe

@@ -72,6 +72,19 @@ This draws the first window to `bin/shot.png` without opening it. To click and t
 BULLSQL_DATA_DIR=/tmp/bullsql WAILS_FLUIDUI_MCP=127.0.0.1:7799 ./bin/bullsql
 ```
 
+## Release a version
+
+1. Push a tag, such as `v0.3.0`. GitHub builds the Windows app and creates the release.
+2. When that is done, build the macOS app on a Mac with Apple silicon and add it to the release:
+
+```bash
+task release:mac VERSION=v0.3.0
+```
+
+This builds the tag as it is on GitHub, not your working copy. It needs the GitHub command line tool: run `brew install gh`, then `gh auth login` once. Running it again replaces the file.
+
+For a test release, tag a commit on any branch with a hyphen in the version, such as `v0.3.0-test1`. GitHub marks it as a pre-release, so it does not become the latest version.
+
 ## Adding a new database type
 
 See [docs/adding-a-database.md](docs/adding-a-database.md).
