@@ -42,8 +42,9 @@ type Connection struct {
 }
 
 type Schema struct {
-	Name   string  `json:"name"`
-	Tables []Table `json:"tables"`
+	Name      string     `json:"name"`
+	Tables    []Table    `json:"tables"`
+	Functions []Function `json:"functions"`
 }
 
 type Table struct {

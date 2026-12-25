@@ -79,6 +79,8 @@ func TestRisk(t *testing.T) {
 		{Redis, "-- all of it\n flushall ASYNC", true},
 		{Redis, `"FLUSHDB"`, true},
 		{Redis, "SET FLUSHDB 1", false},
+		{Redis, "function flush async", true},
+		{Redis, "FUNCTION LIST", false},
 		{Redis, "GET a -- drop", false},
 		{Redis, "REPLICAOF other 6379", true},
 		{Redis, "REPLICAOF NO ONE", false},

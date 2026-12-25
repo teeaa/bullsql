@@ -180,6 +180,27 @@ func (m *mongoConn) Schema(ctx context.Context) ([]Schema, error) {
 	return schemas, ctx.Err()
 }
 
+// Definition returns the command that creates a view. createView has no place for every option, such as a collation.
+func (m *mongoConn) Definition(ctx context.Context, _, schema, name, _ string) (string, error) {
+	found, err := m.client.Database(schema).ListCollectionSpecifications(ctx, bson.D{{Key: "name", Value: name}, {Key: "type", Value: "view"}})
+	if err != nil {
+		return "", mongoError(ctx, err)
+	}
+	if len(found) == 0 {
+		return definitionOf(name, "")
+	}
+	var options bson.D
+	if err := bson.Unmarshal(found[0].Options, &options); err != nil {
+		return "", err
+	}
+	command, err := bson.MarshalExtJSONIndent(append(bson.D{{Key: "create", Value: name}}, options...), false, false, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	quoted, err := marshal(schema)
+	return "db.getSiblingDB(" + string(quoted) + ").runCommand(" + string(command) + ");", err
+}
+
 // sample guesses the fields of a collection from its first documents, because nothing declares them.
 func (m *mongoConn) sample(ctx context.Context, database, collection string) []ColumnInfo {
 	cols := []ColumnInfo{}

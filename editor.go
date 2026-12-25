@@ -249,7 +249,7 @@ func (e *editor) suggest(explicit bool) {
 	if engineOf(engine).calls {
 		complete = suggestCalls
 	}
-	e.replace, e.found = complete(before, after, names{schemas: e.schemas(), home: e.home(), keywords: db.Keywords(engine), quote: func(name string) string { return quoteIfNeeded(engine, name) }}, explicit)
+	e.replace, e.found = complete(before, after, names{schemas: e.schemas(), home: e.home(), qualify: engineOf(engine).qualified, keywords: db.Keywords(engine), quote: func(name string) string { return quoteIfNeeded(engine, name) }}, explicit)
 	if word := strings.ToLower(string(runes[from-e.replace : from])); len(e.found) == 1 && strings.ToLower(e.found[0].label) == word {
 		e.found = nil // it is written already
 	}
@@ -286,7 +286,7 @@ func (e *editor) paintFound(r *fluidui.Renderer, b fluidui.Rect) {
 	r.Shadow(b, 6, 12, color.NRGBA{A: 60})
 	r.Fill(b, 6, r.Theme.Popover)
 	r.Border(b, 6, 1, r.Theme.Border)
-	icons := map[string]lucide.Icon{"keyword": lucide.CaseSensitive, "table": lucide.Table, "column": lucide.Columns3, "schema": lucide.Folder}
+	icons := map[string]lucide.Icon{"keyword": lucide.CaseSensitive, "table": lucide.Table, "column": lucide.Columns3, "schema": lucide.Folder, "function": lucide.SquareFunction}
 	for i := e.first(); i < min(len(e.found), e.first()+popupRows); i++ {
 		s := e.found[i]
 		row := fluidui.Rect{X: b.X + 4, Y: b.Y + 4 + float64(i-e.first())*popupRow, W: b.W - 8, H: popupRow}

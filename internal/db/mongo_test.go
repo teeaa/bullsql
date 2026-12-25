@@ -183,6 +183,18 @@ func TestMongoRun(t *testing.T) {
 	if err != nil || len(schemas) != 1 || len(schemas[0].Tables) != 3 || schemas[0].Tables[1].Name != "t" || !schemas[0].Tables[2].View || !schemas[0].Tables[1].Columns[0].PK {
 		t.Fatalf("%v %+v", err, schemas)
 	}
+	view, err := m.Definition(t.Context(), View, m.database, "v", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, s, "db.v.drop()")
+	if _, err := m.Definition(t.Context(), View, m.database, "v", ""); err == nil {
+		t.Error("a view that is gone has no definition")
+	}
+	run(t, s, view)
+	if got, err := m.Definition(t.Context(), View, m.database, "v", ""); err != nil || got != view || !strings.Contains(got, "$match") {
+		t.Errorf("%v: got %s, want %s", err, got, view)
+	}
 	req := BrowseRequest{Schema: m.database, Table: "t", Limit: 1, Offset: 1}
 	if r, err := s.Browse(t.Context(), req); err != nil || !r.Truncated || cellText(r.Rows[0][0]) != "2" {
 		t.Errorf("%v %+v", err, r)

@@ -228,6 +228,10 @@ func redisRisk(stmt string) string {
 		return "Permanently removes every key in every database."
 	case "FLUSHDB":
 		return "Permanently removes every key in the database."
+	case "FUNCTION":
+		if len(args) > 1 && strings.EqualFold(args[1].(string), "FLUSH") {
+			return "Permanently removes every function on the server."
+		}
 	case "SHUTDOWN":
 		return "Stops the server."
 	case "REPLICAOF", "SLAVEOF":
@@ -365,7 +369,18 @@ func (c *redisConn) Schema(ctx context.Context) ([]Schema, error) {
 	s := &redisSession{c: c}
 	defer s.Close()
 	groups, read := map[string]bool{}, 0
+	var functions []Function
 	err := s.do(ctx, func(conn *redis.Conn) error {
+		libraries, err := conn.FunctionList(ctx, redis.FunctionListQuery{}).Result()
+		if _, answered := errors.AsType[redis.Error](err); err != nil && !answered { // older servers and some users have no access to them
+			return err
+		}
+		for _, library := range libraries {
+			for _, f := range library.Functions {
+				functions = append(functions, Function{Name: f.Name, Kind: ScalarFunction, ID: library.Name, Call: "FCALL " + f.Name + " 0"})
+			}
+		}
+		slices.SortFunc(functions, func(a, b Function) int { return strings.Compare(a.Name, b.Name) })
 		return redisScan(ctx, conn, "*", func(keys []string) error {
 			for _, key := range keys {
 				if group, _, ok := strings.Cut(key, ":"); ok && utf8.ValidString(group) {
@@ -387,7 +402,30 @@ func (c *redisConn) Schema(ctx context.Context) ([]Schema, error) {
 		tables = append(tables, Table{Name: group, Columns: []ColumnInfo{}})
 	}
 	slices.SortFunc(tables[1:], func(a, b Table) int { return strings.Compare(a.Name, b.Name) })
-	return []Schema{{Name: "Keys", Tables: tables}}, nil
+	return []Schema{{Name: "Keys", Tables: tables, Functions: functions}}, nil
+}
+
+var redisQuote = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
+
+// Definition returns the command that loads the library of a function, which is its ID.
+func (c *redisConn) Definition(ctx context.Context, _, _, name, id string) (string, error) {
+	s := &redisSession{c: c}
+	defer s.Close()
+	var code string
+	err := s.do(ctx, func(conn *redis.Conn) error {
+		found, err := conn.FunctionList(ctx, redis.FunctionListQuery{LibraryNamePattern: globEscape.Replace(id), WithCode: true}).Result()
+		if len(found) > 0 {
+			code = found[0].Code
+		}
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if code == "" {
+		return definitionOf(name, "")
+	}
+	return `FUNCTION LOAD REPLACE "` + redisQuote.Replace(code) + `"`, nil
 }
 
 // redisReads says how to read each type, unless its size is over the limit:

@@ -312,5 +312,5 @@ func (c *sqlConn) Schema(ctx context.Context) ([]Schema, error) {
 	c.mu.Lock()
 	c.primaryKeys = keys
 	c.mu.Unlock()
-	return schemas, nil
+	return schemas, c.addFunctions(ctx, schemas)
 }

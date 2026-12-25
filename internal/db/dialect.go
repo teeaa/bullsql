@@ -25,6 +25,8 @@ type dialect interface {
 	// keyQuery selects the names of a table's primary key columns. An empty
 	// schema means the table the session itself would find.
 	keyQuery(c *sqlConn, schema, table string) string
+	// definition returns the statement that creates a view or function, or "" if it cannot be read.
+	definition(ctx context.Context, c *sqlConn, kind, schema, name, id string) (string, error)
 	// loadTable fills in the columns, keys and indexes of t.Schema and t.Orig.
 	loadTable(ctx context.Context, c *sqlConn, t *TableDef) error
 
@@ -57,6 +59,11 @@ type dialect interface {
 	createIndex(c *sqlConn, t TableDef, ix IndexDef) string
 	foreignKeySQL(c *sqlConn, fk ForeignKey) string
 	renameColumn(c *sqlConn, table, from, to string) string // table is quoted
+	// listFunctions returns schema, name, kind, ID, and the name and type of an argument, for every argument in order.
+	// A function without any has one row, with "" for both.
+	listFunctions(ctx context.Context, c *sqlConn) ([][]string, error)
+	// call returns the statement that runs a function. name is quoted, and args are names and types.
+	call(kind, name string, args [][2]string) string
 	// beforeRows returns a statement that has to run before rows with values for these columns are imported, or "".
 	beforeRows(table string, cols []ColumnDef) string
 	// beforeImport prepares a session to run a file. finish runs before the commit.

@@ -53,6 +53,20 @@ FROM orders o CROSS JOIN (SELECT 0 AS i UNION ALL SELECT 1 UNION ALL SELECT 2) n
 CREATE VIEW order_totals AS
 SELECT o.id AS order_id, u.name AS customer, o.status, SUM(i.quantity * i.unit_price) AS total
 FROM orders o JOIN users u ON u.id = o.user_id JOIN order_items i ON i.order_id = o.id GROUP BY o.id, u.name, o.status;
+CREATE FUNCTION order_total(wanted INT) RETURNS DECIMAL(12,2) READS SQL DATA
+RETURN (SELECT SUM(quantity * unit_price) FROM order_items WHERE order_id = wanted);
+CREATE PROCEDURE user_orders(IN wanted VARCHAR(200))
+SELECT o.id AS order_id, o.status, order_total(o.id) AS total FROM orders o JOIN users u ON u.id = o.user_id WHERE u.email = wanted ORDER BY o.id;
+DELIMITER $$
+CREATE PROCEDURE restock(IN wanted INT, IN amount INT, OUT new_stock INT)
+BEGIN
+  IF amount <= 0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The amount has to be more than 0';
+  END IF;
+  UPDATE products SET stock = stock + amount WHERE id = wanted;
+  SELECT stock INTO new_stock FROM products WHERE id = wanted;
+END$$
+DELIMITER ;
 
 USE bookclub;
 CREATE TABLE authors (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, born INT);
@@ -86,3 +100,8 @@ SELECT CONCAT('Member ', i), '2024-01-01' + INTERVAL i * 5 DAY FROM n;
 INSERT INTO loans (book_id, member_id, loaned_on, returned_on)
 WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
 SELECT 1 + i * 3 % 10, 1 + i * 7 % 60, '2025-01-01' + INTERVAL i DAY, IF(i % 5 > 0, '2025-01-01' + INTERVAL i + 14 DAY, NULL) FROM n;
+CREATE VIEW books_on_loan AS
+SELECT b.title, m.name AS member, l.loaned_on
+FROM loans l JOIN books b ON b.id = l.book_id JOIN members m ON m.id = l.member_id WHERE l.returned_on IS NULL;
+CREATE FUNCTION times_loaned(wanted INT) RETURNS INT READS SQL DATA
+RETURN (SELECT COUNT(*) FROM loans WHERE book_id = wanted);

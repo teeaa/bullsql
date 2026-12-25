@@ -27,7 +27,7 @@ import (
 
 const longRun = 10 * time.Second // the settings dialog mentions it
 
-var changesSchema = regexp.MustCompile(`(?i)^\s*(create|alter|drop|rename)\b|\.(create|drop)(Collection|View|Database)?\(`)
+var changesSchema = regexp.MustCompile(`(?i)^\s*(create|alter|drop|rename|function)\b|\.(create|drop)(Collection|View|Database)?\(`)
 
 type message struct {
 	statement string // shown when there are several messages

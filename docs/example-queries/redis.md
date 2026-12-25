@@ -56,6 +56,39 @@ Redis cannot add up values from several keys, but a Lua script can. This is the 
 EVAL "local sum = 0 for i = 1, 30 do sum = sum + redis.call('HGET', 'user:' .. i, 'age') end return tostring(sum / 30)" 0
 ```
 
+## Functions
+
+A function is a Lua script that stays on the server. The sidebar lists them under **Functions**. A click on one opens a call to fill in, and **Show definition** in its menu opens the command that loads its library.
+
+The number after the name says how many of the values that follow are keys. The others are arguments:
+
+```redis
+-- The average age of two users
+FCALL average_age 2 user:1 user:2
+
+-- FCALL_RO only runs functions that promise not to write
+FCALL_RO average_age 3 user:1 user:2 user:3
+
+-- Add two products to a cart. The reply is how many it holds
+FCALL add_to_cart 1 cart:100 mug lamp
+DEL cart:100
+
+-- Every library with its functions
+FUNCTION LIST
+```
+
+Load a library with one function, replace it, and delete it. The code is one line, so write `\n` for a line break:
+
+```redis
+FUNCTION LOAD "#!lua name=example\nredis.register_function('greet', function(keys, args) return 'Hello ' .. args[1] end)"
+FCALL greet 0 Ann
+FUNCTION LOAD REPLACE "#!lua name=example\nredis.register_function('greet', function(keys, args) return 'Hi ' .. args[1] end)"
+FCALL greet 0 Ann
+FUNCTION DELETE example
+```
+
+Functions belong to the server, not to one of its databases, and need Redis 7 or later.
+
 ## Add, update and delete
 
 These add a user `100`, change it and delete it again, so the sample data stays as it was. Each command is saved at once.
@@ -114,6 +147,7 @@ SELECT 0
 
 By Redis:
 
+- Views. A function that reads several keys comes closest.
 - Joins, grouping, and finding keys by their value. Read by key, or keep a set or sorted set as an index.
 - Undoing changes. If a command inside `MULTI` fails, the others still run.
 - Changing an entry of a stream. `XADD` adds one, and `XDEL` deletes one by the ID that `XRANGE` shows.

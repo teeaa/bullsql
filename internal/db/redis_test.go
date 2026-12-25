@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,23 @@ func TestRedis(t *testing.T) {
 	schema, err := conn.Schema(t.Context())
 	if got := strings.Join(tableNames(schema), " "); err != nil || got != `* odd\*:* user:*` {
 		t.Errorf("%v %s", err, got)
+	}
+	load := `FUNCTION LOAD REPLACE "#!lua name=bulltest\nredis.register_function('bulltest', function() return \"a\\\\b\" end)"`
+	run(t, s, load)
+	defer run(t, s, "FUNCTION DELETE bulltest")
+	schema, err = conn.Schema(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(schema[0].Functions, func(f Function) bool { return f.Name == "bulltest" })
+	if at < 0 || schema[0].Functions[at].Call != "FCALL bulltest 0" {
+		t.Fatalf("got %+v", schema[0].Functions)
+	}
+	if got := rowsJSON(t, run(t, s, "FCALL bulltest 0")); got != `{ "value": "a\\b" }`+"\n" {
+		t.Errorf("got %s", got)
+	}
+	if got, err := conn.(Definer).Definition(t.Context(), ScalarFunction, "Keys", "bulltest", "bulltest"); err != nil || got != load {
+		t.Errorf("%v: got %s, want %s", err, got, load)
 	}
 	r, err := s.Browse(t.Context(), BrowseRequest{Table: "user:*"})
 	if err != nil || len(r.Rows) != 3 || r.Rows[1][2] == nil {

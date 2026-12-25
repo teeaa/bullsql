@@ -93,6 +93,29 @@ db.getSiblingDB("bookclub").loans.aggregate([
 ]);
 ```
 
+## Views
+
+The sidebar lists views with an eye among the collections. **Show definition** in the menu of a view opens the command that made it.
+
+Read a view like a collection:
+
+```js
+db.orderTotals.find({status: "paid"}).sort({total: -1}).limit(10);
+
+db.orderTotals.aggregate([{$group: {_id: "$status", revenue: {$sum: "$total"}}}]);
+
+db.getSiblingDB("bookclub").booksOnLoan.find().sort({loanedOn: 1});
+```
+
+Create a view, change it, and drop it again:
+
+```js
+db.createView("finnishUsers", "users", [{$match: {country: "FI"}}, {$project: {name: 1}}]);
+db.runCommand({collMod: "finnishUsers", viewOn: "users", pipeline: [{$match: {country: "FI"}}, {$project: {name: 1, email: 1}}]});
+db.finnishUsers.find();
+db.finnishUsers.drop();
+```
+
 ## Insert, update and delete
 
 These add an example user, change it and delete it again, so the sample data stays as it was. There is no `ROLLBACK`: each statement is saved at once.
@@ -147,6 +170,7 @@ db.adminCommand({listDatabases: 1, nameOnly: true});
 
 ## Not supported
 
+- Functions. MongoDB has none that a client can call, apart from JavaScript that it advises against.
 - JavaScript: variables, functions, loops, `forEach` and `$where` with a function.
 - Commands of `mongosh`, such as `use shop` and `show collections`. Use `db.getSiblingDB("shop")` and `db.getCollectionNames()`.
 - Transactions.

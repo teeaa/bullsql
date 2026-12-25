@@ -88,6 +88,7 @@ DELETE FROM "shop-orders" WHERE email = 'example@example.com' AND orderedAt = '2
 
 By DynamoDB:
 
+- Views and functions.
 - `JOIN`, `GROUP BY`, `COUNT` and `SUM`, `DISTINCT`, subqueries and `LIMIT`. To read fewer items, set **Row limit** in Settings.
 - `ORDER BY` anything but a key, or without the partition key in `WHERE`.
 - `LIKE`. Use `begins_with` and `contains`, which care about case.

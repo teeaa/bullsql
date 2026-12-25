@@ -36,7 +36,7 @@ Run the query under the cursor, the selected ones or the whole script. Each quer
 
 ### Suggestions that know your tables
 
-BullSQL suggests tables where a table belongs and columns where a value belongs. It understands aliases too.
+BullSQL suggests tables where a table belongs, and columns and functions where a value belongs. It understands aliases too.
 
 <p align="center">
   <img width="600" alt="List of the columns of the loans table, opened by typing its alias" src="assets/suggestions.png" />
@@ -50,7 +50,7 @@ Query DynamoDB with PartiQL, in the same editor and with the same results. Lists
 
 ### MongoDB as in its shell
 
-Write `db.users.find({age: 5})` as you would in `mongosh`. Nested documents and lists show up as JSON, and BullSQL suggests collections, methods and fields. It does not run JavaScript, so there are no variables or functions.
+Write `db.users.find({age: 5})` as you would in `mongosh`. Nested documents and lists show up as JSON, and BullSQL suggests collections, methods and fields. It does not run JavaScript, so there are no variables or JavaScript functions.
 
 ### Files with DuckDB
 
@@ -81,6 +81,12 @@ You see the SQL first, and exactly that SQL runs. You can also open it in a quer
 <p align="center">
   <img width="600" alt="The SQL that adds a column and an index, shown before it runs" src="assets/review-sql.png" />
 </p>
+
+### Views and functions
+
+The sidebar lists views next to the tables, and functions, procedures and macros in a folder of their own. Click a view to read it, or a function to get a call to fill in. **Show definition** opens the statement that made either one, ready to change. Where the database cannot replace one that exists, drop the old one first.
+
+SQLite and MongoDB have views but no functions, Redis has functions but no views, and DynamoDB has neither.
 
 ## Everyday work
 
@@ -146,6 +152,9 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - A MongoDB import that fails partway keeps the documents before the error.
 - SQL Server has to be version 2017 or later.
 - SQL Server runs statements that belong together, such as a `DECLARE` and what follows it, as one batch. If a batch returns several results, only the first is shown.
+- If a MySQL procedure returns several results, only the first is shown.
+- The sidebar leaves out PostgreSQL aggregates and the functions of extensions.
+- DuckDB does not say which default values the parameters of a macro have, so **Show definition** leaves them out.
 - `GO` with a number, which repeats a batch, is not supported.
 - The table designer cannot turn auto-increment on or off for a SQL Server column that already exists.
 - An SQL export from SQL Server can mix old and new rows if the data changes meanwhile, unless the database has `ALLOW_SNAPSHOT_ISOLATION` turned on.
