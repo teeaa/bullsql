@@ -49,6 +49,19 @@ FROM orders o CROSS JOIN generate_series(0, 2) n JOIN products p ON p.id = 1 + (
 CREATE VIEW order_totals AS
 SELECT o.id AS order_id, u.name AS customer, o.status, sum(i.quantity * i.unit_price) AS total
 FROM orders o JOIN users u ON u.id = o.user_id JOIN order_items i ON i.order_id = o.id GROUP BY o.id, u.name;
+CREATE FUNCTION order_total(order_id int) RETURNS numeric LANGUAGE sql STABLE
+RETURN (SELECT sum(i.quantity * i.unit_price) FROM order_items i WHERE i.order_id = order_total.order_id);
+CREATE FUNCTION user_orders(email text) RETURNS TABLE (order_id int, status order_status, total numeric) LANGUAGE sql STABLE AS $$
+  SELECT o.id, o.status, order_total(o.id) FROM orders o JOIN users u ON u.id = o.user_id WHERE u.email = user_orders.email ORDER BY o.id;
+$$;
+CREATE PROCEDURE restock(product_id int, amount int) LANGUAGE plpgsql AS $$
+BEGIN
+  IF amount <= 0 THEN
+    RAISE EXCEPTION 'The amount has to be more than 0';
+  END IF;
+  UPDATE products SET stock = stock + amount WHERE id = product_id;
+END;
+$$;
 
 \connect bookclub
 CREATE TABLE authors (
@@ -85,3 +98,8 @@ INSERT INTO members (name, joined) SELECT 'Member ' || i, date '2024-01-01' + i 
 INSERT INTO loans (book_id, member_id, loaned_on, returned_on)
 SELECT 1 + i * 3 % 10, 1 + i * 7 % 60, date '2025-01-01' + i, CASE WHEN i % 5 > 0 THEN date '2025-01-01' + i + 14 END
 FROM generate_series(1, 300) i;
+CREATE VIEW books_on_loan AS
+SELECT b.title, m.name AS member, l.loaned_on
+FROM loans l JOIN books b ON b.id = l.book_id JOIN members m ON m.id = l.member_id WHERE l.returned_on IS NULL;
+CREATE FUNCTION times_loaned(book_id int) RETURNS bigint LANGUAGE sql STABLE
+RETURN (SELECT count(*) FROM loans l WHERE l.book_id = times_loaned.book_id);

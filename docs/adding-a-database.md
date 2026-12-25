@@ -12,7 +12,7 @@ A database type lives in two places: one Go file in `internal/db`, and one entry
 ## 1. Choose an interface
 
 - **It has a `database/sql` driver.** Implement `dialect`. Sessions, transactions, editing rows, the table designer's comparison, CSV and SQL imports all come with it. Start from `sqlite.go` or `postgres.go`.
-- **It does not**, or it is not an SQL database. Implement `Conn` and `Session` yourself, as `dynamo.go`, `redis.go` and `mongo.go` do. Also implement `Designer` if its tables have a fixed structure. Then skip to step 3.
+- **It does not**, or it is not an SQL database. Implement `Conn` and `Session` yourself, as `dynamo.go`, `redis.go` and `mongo.go` do. Also implement `Designer` if its tables have a fixed structure, and `Definer` if it has views or functions. Then skip to step 3.
 
 ## 2. Write the dialect
 
@@ -29,6 +29,7 @@ type exampleDialect struct{ standard }
 | `open` | Turns a `Connection` into a pool. Set timeouts and TLS here. |
 | `stream` | Runs one statement. Must stop the query on the server when `ctx` ends, and report affected rows. `readRows` does the reading. |
 | `listColumns` | Lists every schema, table and column for the sidebar. |
+| `definition` | Returns the statement that creates a view or function, for **Show definition**. |
 | `keyQuery` | Finds the primary key of a table, so that its rows can be edited. |
 | `loadTable` | Reads one table for the designer. Set `Locked` on columns and `Definition` on indexes the designer would damage. |
 | `columnSQL` | Defines one column. |
@@ -51,6 +52,8 @@ The other methods have a default in `standard`. Read through them and replace th
 | `createTable`, `createIndex`, `foreignKeySQL` | Standard SQL |
 | `beforeTable` | No statement before a new table, such as one that makes a sequence |
 | `renameColumn` | `ALTER TABLE … RENAME COLUMN` |
+| `listFunctions` | None |
+| `call` | `SELECT f(…)`, `SELECT * FROM f(…)` or `CALL f(…)`, with a comment for each argument |
 | `beforeRows` | No statement before imported CSV rows |
 | `beforeImport` | Does nothing |
 

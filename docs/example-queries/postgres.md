@@ -73,10 +73,70 @@ FROM products
 WHERE attributes @> '{"tags": ["item-5"]}';
 ```
 
-Read a view:
+## Views and functions
+
+The sidebar lists views with an eye among the tables, and the rest under **Functions**. A click on a function opens a call to fill in, and **Show definition** in its menu opens the statement that made it.
+
+Read a view like a table:
 
 ```sql
 SELECT * FROM order_totals ORDER BY total DESC LIMIT 10;
+```
+
+Call a function that returns one value, by itself or for each row, and one that returns rows:
+
+```sql
+SELECT order_total(1);
+
+SELECT id, status, order_total(id) AS total FROM orders WHERE user_id = 2;
+
+SELECT * FROM user_orders('user1@example.com') WHERE status = 'pending';
+
+-- Arguments can have names
+SELECT * FROM user_orders(email => 'user2@example.com');
+```
+
+Run a procedure. `ROLLBACK` undoes what it changed:
+
+```sql
+BEGIN;
+CALL restock(1, 5);
+SELECT id, name, stock FROM products WHERE id = 1;
+ROLLBACK;
+```
+
+Create a view, a function and a procedure, change the view, and drop them again:
+
+```sql
+CREATE VIEW finnish_users AS SELECT id, name FROM users WHERE country = 'FI';
+CREATE OR REPLACE VIEW finnish_users AS SELECT id, name, email FROM users WHERE country = 'FI';
+SELECT * FROM finnish_users;
+
+CREATE FUNCTION price_with_tax(price numeric, percent numeric DEFAULT 25.5) RETURNS numeric
+LANGUAGE sql IMMUTABLE
+RETURN round(price * (1 + percent / 100), 2);
+SELECT name, price, price_with_tax(price), price_with_tax(price, 10) FROM products LIMIT 10;
+
+CREATE PROCEDURE rename_product(product_id int, new_name text)
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE products SET name = new_name WHERE id = product_id;
+END;
+$$;
+
+DROP PROCEDURE rename_product;
+DROP FUNCTION price_with_tax;
+DROP VIEW finnish_users;
+```
+
+A materialized view stores its rows until the next `REFRESH`:
+
+```sql
+CREATE MATERIALIZED VIEW orders_by_country AS
+SELECT u.country, count(*) AS orders FROM orders o JOIN users u ON u.id = o.user_id GROUP BY u.country;
+REFRESH MATERIALIZED VIEW orders_by_country;
+SELECT * FROM orders_by_country ORDER BY orders DESC;
+DROP MATERIALIZED VIEW orders_by_country;
 ```
 
 ## Insert, update and delete
@@ -137,6 +197,10 @@ WHERE NOT EXISTS (
   SELECT FROM loans l JOIN books b ON b.id = l.book_id JOIN authors a ON a.id = b.author_id
   WHERE l.member_id = m.id AND a.name = 'Homer'
 );
+
+-- A view and a function
+SELECT * FROM books_on_loan ORDER BY loaned_on;
+SELECT title, times_loaned(id) FROM books ORDER BY 2 DESC;
 ```
 
 ## Not supported

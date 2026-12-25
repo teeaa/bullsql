@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"image/color"
 	"slices"
@@ -227,8 +228,9 @@ func (b *sidebar) listed(filter string) []listedConnection {
 			tables := slices.DeleteFunc(slices.Clone(s.Tables), func(t db.Table) bool {
 				return !contains(t.Name, filter) && len(b.matchingColumns(t, filter)) == 0
 			})
-			if len(tables) > 0 {
-				found = append(found, db.Schema{Name: s.Name, Tables: tables})
+			functions := slices.DeleteFunc(slices.Clone(s.Functions), func(f db.Function) bool { return !contains(f.Name, filter) })
+			if len(tables)+len(functions) > 0 {
+				found = append(found, db.Schema{Name: s.Name, Tables: tables, Functions: functions})
 			}
 		}
 		if len(found) > 0 {
@@ -277,8 +279,11 @@ func (b *sidebar) connectionRows(c db.Connection, found []db.Schema, filter stri
 				b.tableRows(c, s.Name, t, filter, depth)
 			}
 		}
-		if empty {
+		if empty && filter == "" {
 			note(depth, "No tables yet")
+		}
+		for _, s := range found {
+			b.functionRows(c, s, filter, depth)
 		}
 		return
 	}
@@ -294,9 +299,10 @@ func (b *sidebar) connectionRows(c db.Connection, found []db.Schema, filter stri
 		for _, t := range s.Tables {
 			b.tableRows(c, s.Name, t, filter, depth+1)
 		}
-		if len(s.Tables) == 0 {
+		if len(s.Tables) == 0 && filter == "" {
 			note(depth+1, "No tables yet")
 		}
+		b.functionRows(c, s, filter, depth+1)
 	}
 }
 
@@ -319,6 +325,40 @@ func (b *sidebar) tableRows(c db.Connection, schema string, t db.Table, filter s
 	for _, col := range columns {
 		b.rows = append(b.rows, sideRow{depth: depth + 1, text: col.Name, detail: col.Type, key: col.PK})
 	}
+}
+
+// functionRows puts the functions of a schema in a folder of their own, because there can be hundreds.
+func (b *sidebar) functionRows(c db.Connection, s db.Schema, filter string, depth int) {
+	if len(s.Functions) == 0 {
+		return
+	}
+	key := c.ID + "/" + s.Name + "//functions" // no table has an empty name
+	open := filter != "" || b.open[key]
+	toggle := func() { b.toggle(key) }
+	b.rows = append(b.rows, sideRow{depth: depth, text: "Functions", icon: lucide.Folder, branch: true, open: open, toggle: toggle, choose: toggle})
+	if !open {
+		return
+	}
+	for _, f := range s.Functions {
+		define := func() { b.openDefinition(c, f.Kind, s.Name, f.Name, f.ID) }
+		items := []menuItem{{label: "Show definition", do: define}}
+		choose := define
+		if f.Call != "" {
+			choose = func() { b.openQuery(c.ID, f.Call) }
+			items = append([]menuItem{{label: "Call this " + f.Kind, do: choose}}, items...)
+		}
+		b.rows = append(b.rows, sideRow{depth: depth + 1, text: f.Name, detail: f.Args, icon: lucide.SquareFunction,
+			choose: choose, menu: func() []menuItem { return items }})
+	}
+}
+
+// openDefinition opens the statement that creates a view or function in a query tab.
+func (b *sidebar) openDefinition(c db.Connection, kind, schema, name, id string) {
+	var text string
+	b.work(func() (err error) {
+		text, err = b.b.Definition(context.Background(), c.ID, kind, schema, name, id)
+		return err
+	}, func() { b.openQuery(c.ID, text) })
 }
 
 // lineLength is about how many characters of an error fit in a row.
@@ -531,9 +571,16 @@ func (b *sidebar) menuAt(x, y float64) []menuItem {
 
 func (b *sidebar) tableMenu(c db.Connection, schema string, t db.Table) []menuItem {
 	e := engineOf(c.Engine)
+	query := "Query this table"
+	if t.View {
+		query = "Query this view"
+	}
 	items := []menuItem{
 		{label: "Open", do: func() { b.openTable(c.ID, schema, t.Name) }},
-		{label: "Query this table", do: func() { b.openQuery(c.ID, tableQuery(c, schema, t.Name)) }},
+		{label: query, do: func() { b.openQuery(c.ID, tableQuery(c, schema, t.Name)) }},
+	}
+	if t.View {
+		items = append(items, menuItem{label: "Show definition", do: func() { b.openDefinition(c, db.View, schema, t.Name, "") }})
 	}
 	if !t.View && !e.noTransfer {
 		items = append(items, menuItem{},

@@ -20,9 +20,33 @@ sample() {
   done
 }
 
+# Functions belong to the server, so every database can use them.
+functions() {
+  cat <<'LUA'
+#!lua name=shop
+redis.register_function{
+  function_name = 'average_age',
+  flags = {'no-writes'},
+  callback = function(users)
+    if #users == 0 then return redis.error_reply('Name the keys of one or more users') end
+    local sum = 0
+    for _, user in ipairs(users) do sum = sum + redis.call('HGET', user, 'age') end
+    return tostring(sum / #users)
+  end,
+}
+redis.register_function('add_to_cart', function(carts, products)
+  if #carts ~= 1 or #products == 0 then return redis.error_reply('Name the key of one cart, then the products') end
+  return redis.call('RPUSH', carts[1], unpack(products))
+end)
+LUA
+}
+
 (
   until redis-cli ping 2>/dev/null | grep -q PONG; do sleep 0.2; done
-  if [ "$(redis-cli dbsize)" = 0 ]; then sample | redis-cli >/dev/null; fi
+  if [ "$(redis-cli dbsize)" = 0 ]; then
+    sample | redis-cli >/dev/null
+    functions | redis-cli -x FUNCTION LOAD REPLACE >/dev/null
+  fi
   touch /tmp/ready
 ) &
 exec redis-server --requirepass test

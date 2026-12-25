@@ -180,6 +180,34 @@ func (duckdbDialect) listColumns(ctx context.Context, c *sqlConn) ([][]string, e
 		ORDER BY s.schema_name, t.name, c.column_index`, "")
 }
 
+// listFunctions lists macros. Those with several versions have a row for each, told apart by their parameters.
+func (duckdbDialect) listFunctions(ctx context.Context, c *sqlConn) ([][]string, error) {
+	return lookup(ctx, c.db, `SELECT schema_name, function_name, CASE function_type WHEN 'macro' THEN '`+ScalarFunction+`' ELSE '`+TableFunction+`' END, parameters::VARCHAR,
+			unnest(CASE WHEN len(parameters) = 0 THEN [''] ELSE parameters END), unnest(CASE WHEN len(parameters) = 0 THEN [''] ELSE parameter_types END)
+		FROM duckdb_functions() WHERE `+duckdbScope+` AND NOT internal AND function_type IN ('macro', 'table_macro')
+		ORDER BY schema_name, function_name, function_type, len(parameters), parameters::VARCHAR, generate_subscripts(CASE WHEN len(parameters) = 0 THEN [''] ELSE parameters END, 1)`, "")
+}
+
+func (duckdbDialect) definition(ctx context.Context, c *sqlConn, kind, schema, name, _ string) (string, error) {
+	if kind == View {
+		return lookupText(ctx, c, "SELECT sql FROM duckdb_views() WHERE "+duckdbScope+" AND view_name = $2", schema, name)
+	}
+	rows, err := lookup(ctx, c.db, `SELECT array_to_string(list_transform(list_zip(parameters, parameter_types), lambda p: '"' || replace(p[1], '"', '""') || '"' || coalesce(' ' || p[2], '')), ', '), macro_definition
+		FROM duckdb_functions() WHERE `+duckdbScope+` AND function_name = $2 AND function_type = $3 ORDER BY len(parameters)`, schema, name, map[string]string{ScalarFunction: "macro", TableFunction: "table_macro"}[kind])
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	table := ""
+	if kind == TableFunction {
+		table = "TABLE "
+	}
+	versions := make([]string, len(rows))
+	for i, r := range rows {
+		versions[i] = "(" + r[0] + ") AS " + table + r[1]
+	}
+	return "-- DuckDB does not say which default values the parameters have. Add them before you replace this macro.\nCREATE MACRO " + c.table(schema, name) + strings.Join(versions, ",\n  "), nil
+}
+
 func (duckdbDialect) keyQuery(c *sqlConn, schema, table string) string {
 	return "SELECT name FROM pragma_table_info(" + c.dialect.literal(c.table(schema, table)) + ") WHERE pk"
 }

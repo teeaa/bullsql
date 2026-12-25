@@ -104,6 +104,33 @@ func TestSuggestInsertsNamesThatWork(t *testing.T) {
 	}
 }
 
+func TestSuggestFunctions(t *testing.T) {
+	n := testNames
+	n.schemas = []db.Schema{
+		{Name: "public", Tables: []db.Table{testTable("orders", "id")}, Functions: []db.Function{
+			{Name: "order_total", Kind: db.ScalarFunction}, {Name: "ordered_by", Kind: db.TableFunction}, {Name: "order_all", Kind: db.Procedure}}},
+		{Name: "audit", Functions: []db.Function{{Name: "order_log", Kind: db.ScalarFunction}}},
+	}
+	for text, want := range map[string]string{
+		"select id, ord":   "order_total( audit.order_log( ORDER",
+		"select * from or": "orders ordered_by(",
+		"call public.ord":  "orders order_total( ordered_by( order_all(",
+	} {
+		var applied []string
+		_, got := suggest(text, "", n, false)
+		for _, o := range got {
+			applied = append(applied, o.apply)
+		}
+		if strings.Join(applied, " ") != want {
+			t.Errorf("%s: got %q, want %q", text, applied, want)
+		}
+	}
+	n.qualify = true
+	if _, got := suggest("select order_t", "", n, false); len(got) != 1 || got[0].apply != "public.order_total(" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestInsideText(t *testing.T) {
 	for sql, want := range map[string]bool{
 		"SELECT ": false, "SELECT 'a": true, "SELECT 'it''s' ": false, "SELECT \"a": true, "-- it's\nSELECT ": false, "SELECT 1 -- no": true, "/* a */ x": false, "/* a": true,

@@ -241,6 +241,32 @@ func (mssqlDialect) listColumns(ctx context.Context, c *sqlConn) ([][]string, er
 		ORDER BY s.name, o.name, c.column_id`)
 }
 
+func (mssqlDialect) listFunctions(ctx context.Context, c *sqlConn) ([][]string, error) {
+	return lookup(ctx, c.db, `
+		SELECT SCHEMA_NAME(o.schema_id), o.name, CASE WHEN o.type IN ('P', 'PC') THEN '`+Procedure+`' WHEN o.type IN ('FN', 'FS') THEN '`+ScalarFunction+`' ELSE '`+TableFunction+`' END, '',
+			c.name, `+mssqlType+` + IIF(c.is_output = 1, ' OUTPUT', '')
+		FROM sys.objects o
+		LEFT JOIN sys.parameters c ON c.object_id = o.object_id AND c.parameter_id > 0
+		LEFT JOIN sys.types t ON t.user_type_id = c.user_type_id
+		WHERE o.type IN ('P', 'PC', 'FN', 'FS', 'IF', 'TF', 'FT') AND o.is_ms_shipped = 0
+		ORDER BY SCHEMA_NAME(o.schema_id), o.name, c.parameter_id`)
+}
+
+func (mssqlDialect) call(kind, name string, args [][2]string) string {
+	if kind != Procedure {
+		return standard{}.call(kind, name, args)
+	}
+	blanks := make([]string, len(args))
+	for i, arg := range args {
+		blanks[i] = " " + arg[0] + " = " + blank(arg[1])
+	}
+	return "EXEC " + name + strings.Join(blanks, ",") + ";"
+}
+
+func (mssqlDialect) definition(ctx context.Context, c *sqlConn, _, schema, name, _ string) (string, error) {
+	return lookupText(ctx, c, "SELECT OBJECT_DEFINITION(OBJECT_ID(@p1))", c.table(schema, name))
+}
+
 func (mssqlDialect) keyQuery(c *sqlConn, schema, table string) string {
 	return `SELECT c.name FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 		JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id

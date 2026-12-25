@@ -57,3 +57,9 @@ bookclub.loans.insertMany(range(300).map(i => ({
   loanedOn: new Date(Date.UTC(2025, 0, 1 + i)),
   returnedOn: i % 5 > 0 ? new Date(Date.UTC(2025, 0, 15 + i)) : null,
 })));
+bookclub.createView("booksOnLoan", "loans", [
+  { $match: { returnedOn: null } },
+  { $lookup: { from: "books", localField: "bookId", foreignField: "_id", as: "book" } },
+  { $lookup: { from: "members", localField: "memberId", foreignField: "_id", as: "member" } },
+  { $project: { title: { $first: "$book.title" }, member: { $first: "$member.name" }, loanedOn: 1 } },
+]);

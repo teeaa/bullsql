@@ -12,7 +12,7 @@ import (
 
 type suggestion struct {
 	label  string
-	kind   string // keyword, table, column or schema
+	kind   string // keyword, table, column, function or schema
 	detail string
 	apply  string // what to insert
 }
@@ -20,6 +20,7 @@ type suggestion struct {
 type names struct {
 	schemas  []db.Schema
 	home     string   // the schema whose tables need no prefix
+	qualify  bool     // functions need a prefix even there
 	keywords []string // upper case, except where case matters
 	quote    func(name string) string
 }
@@ -154,6 +155,20 @@ func suggest(before, after string, n names, explicit bool) (int, []suggestion) {
 		}
 		return out
 	}
+	functions := func(s db.Schema, prefix bool, kinds ...string) []suggestion {
+		var out []suggestion
+		for _, f := range s.Functions {
+			if !slices.Contains(kinds, f.Kind) {
+				continue
+			}
+			apply := n.quote(f.Name) + "("
+			if prefix {
+				apply = n.quote(s.Name) + "." + apply
+			}
+			out = append(out, suggestion{f.Name, "function", f.Args, apply})
+		}
+		return out
+	}
 	columns := func(from []db.Table) []suggestion {
 		var out []suggestion
 		seen := map[string]bool{}
@@ -180,7 +195,7 @@ func suggest(before, after string, n names, explicit bool) (int, []suggestion) {
 		}
 		for _, s := range n.schemas {
 			if strings.EqualFold(s.Name, name) {
-				return result(startsFirst(tables(s, false)))
+				return result(startsFirst(append(tables(s, false), functions(s, false, db.ScalarFunction, db.TableFunction, db.Procedure)...)))
 			}
 		}
 		return 0, nil
@@ -195,6 +210,11 @@ func suggest(before, after string, n names, explicit bool) (int, []suggestion) {
 		schemas := n.homeFirst()
 		for _, s := range schemas {
 			options = append(options, tables(s, s.Name != n.home)...)
+		}
+		if clause == "FROM" || clause == "JOIN" {
+			for _, s := range schemas {
+				options = append(options, functions(s, n.qualify || s.Name != n.home, db.TableFunction)...)
+			}
 		}
 		if len(schemas) > 1 {
 			for _, s := range schemas {
@@ -236,10 +256,15 @@ func suggest(before, after string, n names, explicit bool) (int, []suggestion) {
 			from = append(from, s.Tables...)
 		}
 	}
-	if rest == "" || wantsValueEnd.MatchString(rest) {
-		return result(append(columns(from), keywords...))
+	var scalars []suggestion
+	for _, s := range n.homeFirst() {
+		scalars = append(scalars, functions(s, n.qualify || s.Name != n.home, db.ScalarFunction)...)
 	}
-	return result(append(keywords, columns(from)...))
+	values := append(columns(from), startsFirst(scalars)...)
+	if rest == "" || wantsValueEnd.MatchString(rest) {
+		return result(append(values, keywords...))
+	}
+	return result(append(keywords, values...))
 }
 
 var (

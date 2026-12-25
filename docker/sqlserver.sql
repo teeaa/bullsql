@@ -53,6 +53,21 @@ CREATE VIEW order_totals AS
 SELECT o.id AS order_id, u.name AS customer, o.status, SUM(i.quantity * i.unit_price) AS total
 FROM orders o JOIN users u ON u.id = o.user_id JOIN order_items i ON i.order_id = o.id GROUP BY o.id, u.name, o.status;
 GO
+CREATE FUNCTION order_total(@order_id INT) RETURNS DECIMAL(12,2) AS
+BEGIN
+  RETURN (SELECT SUM(quantity * unit_price) FROM order_items WHERE order_id = @order_id);
+END
+GO
+CREATE FUNCTION user_orders(@email NVARCHAR(200)) RETURNS TABLE AS
+RETURN SELECT o.id AS order_id, o.status, dbo.order_total(o.id) AS total FROM orders o JOIN users u ON u.id = o.user_id WHERE u.email = @email;
+GO
+CREATE PROCEDURE restock @product_id INT, @amount INT AS
+BEGIN
+  IF @amount <= 0 THROW 50000, 'The amount has to be more than 0', 1;
+  UPDATE products SET stock = stock + @amount WHERE id = @product_id;
+  SELECT id, name, stock FROM products WHERE id = @product_id;
+END
+GO
 
 USE bookclub;
 GO
@@ -83,6 +98,15 @@ SELECT CONCAT('Member ', value), DATEADD(DAY, value * 5, '2024-01-01') FROM GENE
 INSERT INTO loans (book_id, member_id, loaned_on, returned_on)
 SELECT 1 + value * 3 % 10, 1 + value * 7 % 60, DATEADD(DAY, value, '2025-01-01'), IIF(value % 5 > 0, DATEADD(DAY, value + 14, '2025-01-01'), NULL)
 FROM GENERATE_SERIES(1, 300);
+GO
+CREATE VIEW books_on_loan AS
+SELECT b.title, m.name AS member, l.loaned_on
+FROM loans l JOIN books b ON b.id = l.book_id JOIN members m ON m.id = l.member_id WHERE l.returned_on IS NULL;
+GO
+CREATE FUNCTION times_loaned(@book_id INT) RETURNS INT AS
+BEGIN
+  RETURN (SELECT COUNT(*) FROM loans WHERE book_id = @book_id);
+END
 GO
 
 -- Setup insists on a strong password. The health check waits for this one, so it comes last.

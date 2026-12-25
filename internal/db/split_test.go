@@ -34,6 +34,7 @@ func TestSplit(t *testing.T) {
 		{"mysql escapes", MySQL, `select 'a\';b', "c\";d"; select 2`, []string{`select 'a\';b', "c\";d"`, "select 2"}},
 		{"mysql comments", MySQL, "# x;\nselect 5--3; select 2 -- ;\n", []string{"# x;\nselect 5--3", "select 2 -- ;"}},
 		{"mysql conditional", MySQL, "/*!40101 SET NAMES utf8 */; /* no */;", []string{"/*!40101 SET NAMES utf8 */"}},
+		{"dollar delimiter", MySQL, "delimiter $$\ncreate procedure p() begin a; end$$\ncreate function f() returns int return 2$$\ndelimiter ;\nselect a$b;", []string{"create procedure p() begin a; end", "create function f() returns int return 2", "select a$b"}},
 		{"delimiter", MySQL, "select 1;\nDELIMITER ;;\ncreate trigger t begin a; b; end;;\ndelimiter ;\nselect 2;", []string{"select 1", "create trigger t begin a; b; end", "select 2"}},
 		{"sqlite trigger", SQLite, "create temp trigger t after insert on a begin select case when 1 then 2 end; delete from b; end; select 1", []string{"create temp trigger t after insert on a begin select case when 1 then 2 end; delete from b; end", "select 1"}},
 		{"sqlite identifiers", SQLite, "select [a;b], `c;d`; select 2", []string{"select [a;b], `c;d`", "select 2"}},

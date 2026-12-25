@@ -323,6 +323,11 @@ func (sqliteDialect) listColumns(ctx context.Context, c *sqlConn) ([][]string, e
 	return rows, nil
 }
 
+// definition only knows views, because functions in SQLite belong to the program that opens the file.
+func (sqliteDialect) definition(ctx context.Context, c *sqlConn, _, _, name, _ string) (string, error) {
+	return lookupText(ctx, c, "SELECT sql FROM sqlite_schema WHERE type = 'view' AND name = ?", name)
+}
+
 func (sqliteDialect) keyQuery(c *sqlConn, schema, table string) string {
 	in := ""
 	if schema != "" {

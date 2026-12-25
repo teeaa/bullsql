@@ -54,6 +54,11 @@ INSERT INTO order_items
 SELECT o.id, p.id, 1 + o.id % 4, p.price
 FROM orders o
 JOIN products p ON p.id IN (1 + o.id % 16, 1 + (o.id + 5) % 16);
+
+CREATE VIEW order_totals AS
+SELECT o.id AS order_id, u.name AS customer, o.status, round(sum(i.quantity * i.unit_price), 2) AS total
+FROM orders o JOIN users u ON u.id = o.user_id JOIN order_items i ON i.order_id = o.id
+GROUP BY o.id;
 ```
 
 ## Select
@@ -131,6 +136,26 @@ FROM products p, json_each(p.attributes, '$.tags') tag
 WHERE tag.value = 'item-5';
 ```
 
+## Views
+
+The sidebar lists views with an eye among the tables. **Show definition** in the menu of a view opens the statement that made it.
+
+Read a view like a table:
+
+```sql
+SELECT * FROM order_totals ORDER BY total DESC LIMIT 10;
+```
+
+SQLite cannot replace a view, so drop the old one first:
+
+```sql
+CREATE VIEW finnish_users AS SELECT id, name FROM users WHERE country = 'FI';
+DROP VIEW finnish_users;
+CREATE VIEW finnish_users AS SELECT id, name, email FROM users WHERE country = 'FI';
+SELECT * FROM finnish_users;
+DROP VIEW finnish_users;
+```
+
 ## Insert, update and delete
 
 These run in a transaction, and `ROLLBACK` undoes them at the end. Write `COMMIT` instead to keep the changes. The transaction belongs to the tab, so you can also run the statements one at a time. Until it ends, nothing else can write to the file.
@@ -170,6 +195,7 @@ ROLLBACK;
 
 ## Not supported
 
+- There is no `CREATE FUNCTION`. The functions of SQLite come from the program that opens the file.
 - There is no type for dates. They are text here, so compare them in the form `2025-10-01 09:00:00`, and use `date`, `datetime` and `strftime` to work with them.
 - `NUMERIC` stores fractions as floating point, so sums need `round`.
 - There is no `TRUNCATE`. Use `DELETE` without a `WHERE`, which BullSQL asks about first.

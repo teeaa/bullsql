@@ -386,3 +386,42 @@ func TestTheSidebarShowsTheVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestTheSidebarOpensDefinitionsAndCalls(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE VIEW v AS SELECT 1 AS x")
+	a := openApp(t, b)
+	a.sidebar.toggleConnection(a.connections[0])
+	wait(t, a, "the tables", func() bool { return len(a.known(c.ID)) == 1 })
+	view := a.known(c.ID)[0].Tables[0]
+	for _, item := range a.sidebar.tableMenu(a.connections[0], "main", view) {
+		if item.label == "Show definition" {
+			item.do()
+		}
+	}
+	wait(t, a, "the definition", func() bool { return a.active().SQL == "CREATE VIEW v AS SELECT 1 AS x;" })
+
+	// SQLite has no functions of its own.
+	a.schemas[c.ID].schemas = []db.Schema{{Name: "main", Functions: []db.Function{{Name: "order_total", Kind: db.ScalarFunction, Args: "id int", Call: "SELECT order_total(/* id int */);"}}}}
+	find := func(text string) sideRow {
+		t.Helper()
+		for _, r := range a.sidebar.rows {
+			if r.text == text {
+				return r
+			}
+		}
+		t.Fatalf("%s is not in the sidebar", text)
+		return sideRow{}
+	}
+	a.refresh()
+	settle(t, a)
+	find("Functions").choose()
+	find("order_total").choose()
+	settle(t, a)
+	if got := a.active().SQL; got != "SELECT order_total(/* id int */);" {
+		t.Errorf("got %q", got)
+	}
+	find("Functions").toggle()
+	a.sidebar.filterBy("total")
+	find("order_total")
+}

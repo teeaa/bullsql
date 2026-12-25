@@ -29,6 +29,7 @@ type engineInfo struct {
 	home        string
 	quotes      [2]string // around names, if not double quotes
 	lowersNames bool      // names without quotes become lower case
+	qualified   bool      // functions need their schema, even the home one
 	designer    *designerInfo
 	json        bool                              // imports and exports JSON instead of SQL and CSV
 	noTransfer  bool                              // cannot import or export
@@ -67,7 +68,7 @@ var engineList = []*engineInfo{
 		importHint: "MySQL cannot undo changes to tables. If the file fails partway, the statements before the error stay applied.",
 	},
 	{
-		id: db.SQLServer, label: "SQL Server", short: "mssql", icon: lucide.Server, form: "server", port: 1433, schemas: "schemas", home: "dbo", quotes: [2]string{"[", "]"},
+		id: db.SQLServer, label: "SQL Server", short: "mssql", icon: lucide.Server, form: "server", port: 1433, schemas: "schemas", home: "dbo", quotes: [2]string{"[", "]"}, qualified: true,
 		designer: &designerInfo{
 			types: []string{"bigint", "int", "smallint", "tinyint", "bit", "decimal(10,2)", "money", "float", "nvarchar(255)", "nvarchar(max)", "varchar(255)", "uniqueidentifier", "date", "datetime2", "datetimeoffset", "time", "varbinary(max)", "xml"},
 			id:    "bigint", text: "nvarchar(255)",

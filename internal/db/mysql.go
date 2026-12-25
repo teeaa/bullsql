@@ -349,6 +349,34 @@ func (*mysqlDialect) listColumns(ctx context.Context, c *sqlConn) ([][]string, e
 		ORDER BY s.schema_name, t.table_name, c.ordinal_position`, c.database, c.database)
 }
 
+func (*mysqlDialect) listFunctions(ctx context.Context, c *sqlConn) ([][]string, error) {
+	return lookup(ctx, c.db, `
+		SELECT r.routine_schema, r.routine_name, LOWER(r.routine_type), '', CONCAT(IF(p.parameter_mode IN ('OUT','INOUT'), CONCAT(p.parameter_mode, ' '), ''), p.parameter_name), p.dtd_identifier
+		FROM information_schema.routines r
+		LEFT JOIN information_schema.parameters p ON p.specific_schema = r.routine_schema AND p.specific_name = r.specific_name AND p.routine_type = r.routine_type AND p.ordinal_position > 0
+		WHERE r.routine_type IN ('FUNCTION','PROCEDURE') AND (r.routine_schema = ? OR ? = '' AND r.routine_schema NOT IN ('information_schema','mysql','performance_schema','sys'))
+		ORDER BY r.routine_schema, r.routine_name, r.routine_type, p.ordinal_position`, c.database, c.database)
+}
+
+func (*mysqlDialect) definition(ctx context.Context, c *sqlConn, kind, schema, name, _ string) (string, error) {
+	rows, err := lookup(ctx, c.db, "SHOW CREATE "+strings.ToUpper(kind)+" "+c.table(schema, name))
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	if kind == View {
+		return rows[0][1], nil
+	}
+	if rows[0][2] == "" {
+		return "", nil
+	}
+	use := ""
+	if c.database == "" { // the statement does not name it
+		use = "USE " + c.ident(schema) + ";\n"
+	}
+	// The semicolons in its body must not end the statement.
+	return use + "DELIMITER $$\n" + rows[0][2] + "$$\nDELIMITER ;", nil
+}
+
 func (*mysqlDialect) keyQuery(c *sqlConn, schema, table string) string {
 	in := "DATABASE()"
 	if schema != "" {

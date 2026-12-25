@@ -494,7 +494,7 @@ func (s *Splitter) word(r rune) (rune, error) {
 	w := []rune{r}
 	for {
 		b, _ := s.r.Peek(1)
-		if len(b) == 0 || !isWord(rune(b[0])) {
+		if len(b) == 0 || !isWord(rune(b[0])) || s.delimiter != ";" && s.peek(s.delimiter) { // which can be $$
 			break
 		}
 		next, err := s.read()

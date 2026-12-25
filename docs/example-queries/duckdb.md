@@ -57,6 +57,13 @@ CREATE VIEW order_totals AS
 SELECT o.id AS order_id, u.name AS customer, o.status, sum(i.quantity * i.unit_price) AS total
 FROM orders o JOIN users u ON u.id = o.user_id JOIN order_items i ON i.order_id = o.id
 GROUP BY ALL;
+
+CREATE MACRO order_total(wanted) AS (SELECT sum(quantity * unit_price) FROM order_items WHERE order_id = wanted);
+
+CREATE MACRO user_orders(wanted) AS TABLE
+SELECT o.id AS order_id, o.status, order_total(o.id) AS total
+FROM orders o JOIN users u ON u.id = o.user_id
+WHERE u.email = wanted;
 ```
 
 ## Select
@@ -115,6 +122,43 @@ What a table holds, column by column:
 SUMMARIZE products;
 ```
 
+## Views and macros
+
+DuckDB calls its functions macros. The sidebar lists views with an eye among the tables, and the rest under **Functions**. A click on a function opens a call to fill in, and **Show definition** in its menu opens the statement that made it.
+
+Read a view like a table:
+
+```sql
+FROM order_totals ORDER BY total DESC LIMIT 10;
+```
+
+Call a macro that returns one value, by itself or for each row, and one that returns rows:
+
+```sql
+SELECT order_total(1);
+
+SELECT id, status, order_total(id) AS total FROM orders WHERE user_id = 2;
+
+FROM user_orders('user1@example.com') WHERE status = 'pending';
+```
+
+Create a view and two macros, and drop them again. `CREATE OR REPLACE` replaces one that exists:
+
+```sql
+CREATE OR REPLACE VIEW finnish_users AS SELECT id, name, email FROM users WHERE country = 'FI';
+FROM finnish_users;
+
+CREATE OR REPLACE MACRO price_with_tax(price, percent := 25.5) AS round(price * (1 + percent / 100), 2);
+SELECT name, price, price_with_tax(price), price_with_tax(price, percent := 10) AS lower_tax FROM products LIMIT 10;
+
+CREATE OR REPLACE MACRO cheaper_than(most) AS TABLE FROM products WHERE price < most;
+FROM cheaper_than(20);
+
+DROP MACRO TABLE cheaper_than;
+DROP MACRO price_with_tax;
+DROP VIEW finnish_users;
+```
+
 ## Files
 
 DuckDB can query CSV, Parquet and JSON files without importing them. Write the whole path:
@@ -166,5 +210,6 @@ ROLLBACK;
 
 - `ON DELETE CASCADE`. Delete the rows that refer to a row first. DuckDB may only notice that they are gone after a `COMMIT`.
 - Changing a row that a foreign key refers to, if its table has a list, or if the change is to an indexed column. DuckDB deletes the row and inserts it again, which the foreign key forbids.
+- Default values of macros in **Show definition**, because DuckDB does not say what they are. Add them before you replace the macro.
 - Two programs that write to one file. While BullSQL is connected, other programs cannot open it, and the other way round. Choose **Disconnect** in the menu of the connection to let go of it.
 - Commands of the `duckdb` program, such as `.tables`. Use `SHOW TABLES` and `DESCRIBE products`.

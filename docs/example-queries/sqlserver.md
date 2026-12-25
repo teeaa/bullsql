@@ -79,18 +79,86 @@ CROSS APPLY OPENJSON(p.attributes, '$.tags') tag
 WHERE tag.value = 'item-5';
 ```
 
-Read a view:
-
-```sql
-SELECT TOP 10 * FROM order_totals ORDER BY total DESC;
-```
-
 Use both databases in one query:
 
 ```sql
 SELECT 'users' AS kind, COUNT(*) AS total FROM shop.dbo.users
 UNION ALL
 SELECT 'members', COUNT(*) FROM bookclub.dbo.members;
+```
+
+## Views and functions
+
+The sidebar lists views with an eye among the tables, and the rest under **Functions**. A click on a function opens a call to fill in, and **Show definition** in its menu opens the statement that made it.
+
+Read a view like a table:
+
+```sql
+SELECT TOP 10 * FROM order_totals ORDER BY total DESC;
+```
+
+Call a function that returns one value, by itself or for each row. It always needs its schema, here `dbo`:
+
+```sql
+SELECT dbo.order_total(1) AS total;
+
+SELECT id, status, dbo.order_total(id) AS total FROM orders WHERE user_id = 2;
+```
+
+Read a function that returns rows, also for each row of a table:
+
+```sql
+SELECT * FROM user_orders(N'user1@example.com') WHERE status = 'pending';
+
+SELECT TOP 20 u.name, o.* FROM users u CROSS APPLY user_orders(u.email) o ORDER BY o.total DESC;
+```
+
+Run a procedure. `ROLLBACK` undoes what it changed:
+
+```sql
+BEGIN TRANSACTION;
+EXEC restock @product_id = 1, @amount = 5;
+ROLLBACK;
+```
+
+Create a view, a function and a procedure, and drop them again. Each needs a batch of its own, so a line with `GO` comes after it. `CREATE OR ALTER` replaces one that exists:
+
+```sql
+CREATE OR ALTER VIEW finnish_users AS SELECT id, name, email FROM users WHERE country = 'FI';
+GO
+SELECT * FROM finnish_users;
+GO
+
+CREATE OR ALTER FUNCTION price_with_tax(@price DECIMAL(10,2), @percent DECIMAL(5,2)) RETURNS DECIMAL(10,2) AS
+BEGIN
+  RETURN @price * (1 + @percent / 100);
+END
+GO
+SELECT TOP 10 name, price, dbo.price_with_tax(price, 25.5) AS with_tax FROM products;
+GO
+
+CREATE OR ALTER PROCEDURE rename_product @product_id INT, @new_name NVARCHAR(100) AS
+BEGIN
+  UPDATE products SET name = @new_name WHERE id = @product_id;
+END
+GO
+
+DROP PROCEDURE rename_product;
+DROP FUNCTION price_with_tax;
+DROP VIEW finnish_users;
+```
+
+An `OUTPUT` argument needs a variable:
+
+```sql
+CREATE OR ALTER PROCEDURE count_users @country CHAR(2), @users INT OUTPUT AS
+SELECT @users = COUNT(*) FROM users WHERE country = @country;
+GO
+DECLARE @n INT;
+EXEC count_users @country = 'FI', @users = @n OUTPUT;
+SELECT @n AS users;
+GO
+DROP PROCEDURE count_users;
 ```
 
 ## Insert, update and delete
@@ -172,6 +240,10 @@ WHERE NOT EXISTS (
   SELECT 1 FROM loans l JOIN books b ON b.id = l.book_id JOIN authors a ON a.id = b.author_id
   WHERE l.member_id = m.id AND a.name = 'Homer'
 );
+
+-- A view and a function
+SELECT * FROM books_on_loan ORDER BY loaned_on;
+SELECT title, dbo.times_loaned(id) AS times_loaned FROM books ORDER BY times_loaned DESC;
 ```
 
 ## Not supported

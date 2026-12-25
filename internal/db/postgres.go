@@ -522,6 +522,37 @@ func (postgresDialect) listColumns(ctx context.Context, c *sqlConn) ([][]string,
 		ORDER BY n.nspname, t.relname, a.attnum`)
 }
 
+// listFunctions leaves out what extensions brought, which can be hundreds, and aggregates, which have no definition to show.
+func (postgresDialect) listFunctions(ctx context.Context, c *sqlConn) ([][]string, error) {
+	return lookup(ctx, c.db, `
+		SELECT n.nspname, p.proname,
+			CASE WHEN pg_get_function_result(p.oid) IS NULL THEN '`+Procedure+`'
+				WHEN p.prorettype IN ('trigger'::regtype, 'event_trigger'::regtype) THEN '`+TriggerFunction+`'
+				WHEN p.proretset OR p.prorettype = 'record'::regtype OR y.typtype = 'c' THEN '`+TableFunction+`' ELSE '`+ScalarFunction+`' END,
+			p.oid::text, concat_ws(' ', CASE a.mode WHEN 'o' THEN 'OUT' WHEN 'b' THEN 'INOUT' WHEN 'v' THEN 'VARIADIC' END, a.name), format_type(a.type, NULL)
+		FROM pg_proc p
+		JOIN pg_namespace n ON n.oid = p.pronamespace
+		JOIN pg_type y ON y.oid = p.prorettype
+		LEFT JOIN LATERAL unnest(coalesce(p.proallargtypes, p.proargtypes::oid[]), p.proargmodes::text[], p.proargnames) WITH ORDINALITY a(type, mode, name, n)
+			ON a.mode IS NULL OR a.mode IN ('i','b','v') OR a.mode = 'o' AND pg_get_function_result(p.oid) IS NULL
+		WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+			AND NOT EXISTS (SELECT FROM pg_aggregate g WHERE g.aggfnoid = p.oid)
+			AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.objid = p.oid AND e.classid = 'pg_proc'::regclass AND e.deptype = 'e')
+		ORDER BY n.nspname, p.proname, p.oid, a.n`)
+}
+
+func (postgresDialect) definition(ctx context.Context, c *sqlConn, kind, schema, name, id string) (string, error) {
+	if kind != View {
+		return lookupText(ctx, c, "SELECT pg_get_functiondef(oid) FROM pg_proc WHERE oid = $1::text::oid", id)
+	}
+	// Replacing a view without its options would turn them off, such as security_invoker.
+	return lookupText(ctx, c, `
+		SELECT CASE t.relkind WHEN 'm' THEN 'CREATE MATERIALIZED VIEW ' ELSE 'CREATE OR REPLACE VIEW ' END || format('%I.%I', n.nspname, t.relname)
+			|| coalesce(' WITH (' || array_to_string(t.reloptions, ', ') || ')', '') || E' AS\n' || pg_get_viewdef(t.oid, true)
+		FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace
+		WHERE t.relkind IN ('v','m') AND n.nspname = $1 AND t.relname = $2`, schema, name)
+}
+
 func (postgresDialect) keyQuery(c *sqlConn, schema, table string) string {
 	return `SELECT a.attname FROM pg_catalog.pg_index i JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
 		WHERE i.indisprimary AND i.indrelid = ` + c.dialect.literal(c.table(schema, table)) + "::regclass"

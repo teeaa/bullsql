@@ -219,6 +219,18 @@ func (b *Backend) Schema(ctx context.Context, connectionID string) ([]db.Schema,
 	return conn.Schema(ctx)
 }
 
+// Definition returns the statement that creates a view or function.
+func (b *Backend) Definition(ctx context.Context, connectionID, kind, schema, name, id string) (string, error) {
+	conn, err := b.conn(ctx, connectionID)
+	if err != nil {
+		return "", err
+	}
+	if d, ok := conn.(db.Definer); ok {
+		return d.Definition(ctx, kind, schema, name, id)
+	}
+	return "", errors.New("this database has no views or functions")
+}
+
 // Statements picks what to run: everything, the selection, or the statement
 // under the cursor when from equals to.
 func (b *Backend) Statements(engine, text string, from, to int, all bool) []db.Statement {
