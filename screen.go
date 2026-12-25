@@ -236,6 +236,11 @@ func (s *screen) dialog(o dialogOptions, draw func(id string, closeDialog func()
 				s.must(s.ui.CloseOverlay(id)) // this gives the focus back, removing it does not
 				s.remove(id)
 			}
+			// The toolkit draws a ring around whatever gets the focus back. Focusing it again without one
+			// keeps the focus, and the next key press shows the ring.
+			focused := s.ui.Focused()
+			s.ui.Blur()
+			s.ui.RestoreFocus(focused)
 		})
 		if o.onClose != nil {
 			o.onClose()
@@ -527,8 +532,14 @@ func (s *screen) enable(id string, on bool) {
 //go:embed build/appicon.png
 var iconFile []byte
 
-func appIcon() (*fluidui.Bitmap, error) {
-	picture, err := png.Decode(bytes.NewReader(iconFile))
+// logoFile is the icon without its margins, at the size the sidebar shows it on a sharp screen. The toolkit makes
+// large pictures jagged when it shrinks them.
+//
+//go:embed build/logo.png
+var logoFile []byte
+
+func bitmap(file []byte) (*fluidui.Bitmap, error) {
+	picture, err := png.Decode(bytes.NewReader(file))
 	if err != nil {
 		return nil, err
 	}

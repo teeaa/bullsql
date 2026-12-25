@@ -31,11 +31,18 @@ var sqliteSyntax = syntax{
 
 type sqliteDialect struct{ standard }
 
+// databaseFile keeps drivers from creating a file that is missing.
+func databaseFile(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err == nil && info.IsDir() {
+		err = fmt.Errorf("%s is a folder", path)
+	}
+	return info, err
+}
+
 func (sqliteDialect) open(_ context.Context, c Connection, _ string) (*sql.DB, error) {
-	if info, err := os.Stat(c.File); err != nil {
+	if _, err := databaseFile(c.File); err != nil {
 		return nil, err
-	} else if info.IsDir() {
-		return nil, fmt.Errorf("%s is a folder", c.File)
 	}
 	dsn := url.URL{Scheme: "file", Path: c.File, RawQuery: "mode=rw&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}
 	return sql.Open("sqlite", dsn.String())

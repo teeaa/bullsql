@@ -34,6 +34,35 @@ func labels(options []suggestion) string {
 	return strings.Join(out, " ")
 }
 
+func TestSuggestCalls(t *testing.T) {
+	n := names{home: "shop", keywords: strings.Fields("find findOne drop $match"), schemas: []db.Schema{
+		{Name: "bookclub", Tables: []db.Table{testTable("books", "_id", "title")}},
+		{Name: "shop", Tables: []db.Table{testTable("users", "_id", "name", "first-name"), testTable("user-log")}},
+	}}
+	for _, tc := range []struct{ text, want string }{ // "|" marks the cursor
+		{"db.|", "users user-log find findOne drop $match"},
+		{"db.us|", "users user-log"},
+		{`db.getSiblingDB("bookclub").b|`, "books"},
+		{"db.users.f|", "find findOne"},
+		{"db.users.find({n|", "name"},
+		{`db.getSiblingDB("bookclub").getCollection("books").find({t|`, "title"},
+		{"db.users.drop(); db.nothing.find({n|", ""},
+		{"db.users.aggregate([{$m|", "$match"},
+		{"db.users.find({ |", ""},
+	} {
+		before, after, _ := strings.Cut(tc.text, "|")
+		if _, got := suggestCalls(before, after, n, false); labels(got) != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.text, labels(got), tc.want)
+		}
+	}
+	if _, got := suggestCalls("db.user-", "", n, true); len(got) == 0 {
+		t.Error("asking for suggestions must give some")
+	}
+	if _, got := suggestCalls("db.users.find({f", "", n, false); got[0].apply != `"first-name"` {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestSuggest(t *testing.T) {
 	for _, tc := range []struct{ sql, want string }{ // "|" marks the cursor
 		{"select * from u|", "Users user_log menus public audit"},

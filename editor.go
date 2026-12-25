@@ -245,7 +245,11 @@ func (e *editor) suggest(explicit bool) {
 	if insideText(before) || engineOf(engine).lines && !firstWord.MatchString(before) {
 		return
 	}
-	e.replace, e.found = suggest(before, after, names{schemas: e.schemas(), home: e.home(), keywords: db.Keywords(engine), quote: func(name string) string { return quoteIfNeeded(engine, name) }}, explicit)
+	complete := suggest
+	if engineOf(engine).calls {
+		complete = suggestCalls
+	}
+	e.replace, e.found = complete(before, after, names{schemas: e.schemas(), home: e.home(), keywords: db.Keywords(engine), quote: func(name string) string { return quoteIfNeeded(engine, name) }}, explicit)
 	if word := strings.ToLower(string(runes[from-e.replace : from])); len(e.found) == 1 && strings.ToLower(e.found[0].label) == word {
 		e.found = nil // it is written already
 	}

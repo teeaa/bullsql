@@ -28,6 +28,9 @@ func missing(c db.Connection) string {
 		if c.Host == "" {
 			return "Fill in the host."
 		}
+		if strings.Contains(c.Host, "@") { // it would be saved as plain text
+			return "Remove the user and password from the host, and write them in their own fields."
+		}
 		if c.Port < 1 || c.Port > 65535 {
 			return "The port has to be a number from 1 to 65535."
 		}
@@ -131,6 +134,9 @@ func (s *screen) editConnection(c db.Connection) {
 		if e.form == "file" {
 			about = "Opens a database file on this computer."
 		}
+		if e.formHint != "" {
+			about += " " + e.formHint
+		}
 		form := []fluidui.Element{
 			muted(about),
 			field("Database type", choice(id+"-engine", c.Engine, engines, func(engine string) {
@@ -176,9 +182,9 @@ func (s *screen) editConnection(c db.Connection) {
 					})
 				}
 			}
-			form = append(form, text("file", "File", "/path/to/database.sqlite", &c.File), fluidui.FlexRow(
+			form = append(form, text("file", "File", "/path/to/"+e.file, &c.File), fluidui.FlexRow(
 				fluidui.Button("Choose file…").ID(id+"-choose").Variant(fluidui.Outline).OnClick(pick(s.b.ChooseFile)),
-				fluidui.Button("Create a new database…").ID(id+"-create").Variant(fluidui.Outline).OnClick(pick(s.b.CreateSQLiteFile)),
+				fluidui.Button("Create a new database…").ID(id+"-create").Variant(fluidui.Outline).OnClick(pick(func() (string, error) { return s.b.CreateDatabaseFile(e.file) })),
 			).Gap(8))
 		case "aws":
 			form = append(form,
@@ -554,7 +560,7 @@ const homePage = "https://github.com/teeaa/bullsql"
 
 func (b *Backend) about() error {
 	s := newScreen(b)
-	icon, err := appIcon()
+	icon, err := bitmap(iconFile)
 	if err != nil {
 		return err
 	}

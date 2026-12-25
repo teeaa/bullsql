@@ -8,11 +8,12 @@ import (
 
 func TestDefaultName(t *testing.T) {
 	for want, c := range map[string]db.Connection{
-		"ann@db/shop (psql)":   {Engine: db.Postgres, Host: "db", Port: 5432, User: "ann", Database: "shop"},
-		"db:3307 (mysql)":      {Engine: db.MySQL, Host: "db", Port: 3307},
-		"shop.db (sqlite)":     {Engine: db.SQLite, File: `C:\data\shop.db`},
-		"eu-west-1 (dynamodb)": {Engine: db.Dynamo, Region: "eu-west-1"},
-		"":                     {Engine: db.Dynamo},
+		"ann@db/shop (psql)": {Engine: db.Postgres, Host: "db", Port: 5432, User: "ann", Database: "shop"},
+		"db:3307 (mysql)":    {Engine: db.MySQL, Host: "db", Port: 3307},
+		"shop.db (sqlite)":   {Engine: db.SQLite, File: `C:\data\shop.db`},
+		"ann@mongodb+srv://x.example.net/shop (mongodb)": {Engine: db.MongoDB, Host: "mongodb+srv://x.example.net", Port: 27018, User: "ann", Database: "shop"},
+		"eu-west-1 (dynamodb)":                           {Engine: db.Dynamo, Region: "eu-west-1"},
+		"":                                               {Engine: db.Dynamo},
 	} {
 		if got := defaultName(c); got != want {
 			t.Errorf("got %q, want %q", got, want)
@@ -20,6 +21,15 @@ func TestDefaultName(t *testing.T) {
 	}
 	if got := defaultName(db.Connection{Engine: db.SQLite}); got != "" {
 		t.Errorf("no file yet: got %q", got)
+	}
+}
+
+func TestMissingMongoAddress(t *testing.T) {
+	if got := missing(db.Connection{Engine: db.MongoDB, Host: "mongodb://ann:secret@db", Port: 27017}); got == "" {
+		t.Error("a password in the host would be saved as plain text")
+	}
+	if got := missing(db.Connection{Engine: db.MongoDB, Host: "mongodb://db", Port: 27017}); got != "" {
+		t.Error(got)
 	}
 }
 

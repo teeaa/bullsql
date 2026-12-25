@@ -532,9 +532,9 @@ func (b *Backend) ChooseFile() (string, error) {
 	return path, ignoreCancel(err)
 }
 
-// CreateSQLiteFile makes an empty database. SQLite treats an empty file as one.
-func (b *Backend) CreateSQLiteFile() (string, error) {
-	path, err := saveDialog("database.sqlite")
+// CreateDatabaseFile makes an empty database. SQLite and DuckDB treat an empty file as one.
+func (b *Backend) CreateDatabaseFile(name string) (string, error) {
+	path, err := saveDialog(name)
 	if err != nil || path == "" {
 		return "", err
 	}

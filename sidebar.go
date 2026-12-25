@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 
@@ -21,6 +22,8 @@ type sideRow struct {
 	kind    string // muted, at the right edge
 	icon    lucide.Icon
 	branch  bool // opens to show more
+	tall    bool // takes two rows of the list, as all of them have the same height
+	lower   bool // the second of those
 	open    bool
 	strong  bool
 	muted   bool
@@ -60,8 +63,26 @@ func (b *sidebar) build() fluidui.Element {
 		AccessibleLabel: func(i int) string { return b.rows[i].label() },
 		OnPress:         b.press,
 		OnKey:           b.key,
+		OnSelect: func(i int) {
+			if b.rows[i].lower {
+				b.list.Select(i - 1)
+			}
+		},
 	}).ID("connections").AccessibleName("Connections").Into(&b.list).Fluid().Grow(1).MinHeight(fluidui.Px(0))
+	logo, _ := bitmap(logoFile) // part of the program, so it can be read
+	version := "version dev"
+	if v := b.b.Version(); v != "dev" {
+		version = "v" + v
+	}
 	return fluidui.FlexColumn(
+		fluidui.FlexRow(
+			fluidui.NewImage(fluidui.ImageProps{Image: logo}).Size(36, 36).NoShrink(),
+			fluidui.FlexColumn(
+				fluidui.Text("BullSQL").FontSize(15).Weight(600),
+				fluidui.Text(version).FontSize(11).Muted().Truncate(),
+			).Grow(1).MinWidth(fluidui.Px(0)),
+			iconButton("hide-sidebar", "Hide sidebar", lucide.PanelLeftClose, func() { b.showSidebar(false) }),
+		).Height(fluidui.Px(52)).Align(fluidui.AlignCenter).Gap(8).Padding(0, 4, 0, 8).NoShrink().Fluid(),
 		fluidui.FlexRow(
 			find,
 			fluidui.FlexRow().ID("sidebar-tools").Width(fluidui.Px(92)).NoShrink(),
@@ -219,14 +240,18 @@ func (b *sidebar) listed(filter string) []listedConnection {
 
 func (b *sidebar) connectionRows(c db.Connection, found []db.Schema, filter string, depth int, siblings []db.Connection) {
 	open := b.open[c.ID] || filter != "" && b.schemas[c.ID] != nil
-	row := sideRow{depth: depth, text: c.Name, icon: lucide.Database, branch: true, open: open, strong: true, owner: c,
+	row := sideRow{depth: depth, text: c.Name, icon: engineOf(c.Engine).icon, branch: true, open: open, strong: true, owner: c,
 		toggle: func() { b.toggleConnection(c) }}
 	row.choose = row.toggle
 	row.menu = func() []menuItem { return b.connectionMenu(c, siblings) }
 	if b.settings.Density == "comfortable" {
-		row.detail, row.kind = address(c, c.Port), engineOf(c.Engine).short
+		row.detail, row.kind, row.tall = address(c, c.Port), engineOf(c.Engine).short, true
 	}
 	b.rows = append(b.rows, row)
+	if row.tall {
+		row.lower = true
+		b.rows = append(b.rows, row)
+	}
 	if !open {
 		return
 	}
@@ -342,6 +367,10 @@ const (
 
 func (b *sidebar) paint(r *fluidui.Renderer, i int, bounds fluidui.Rect, state fluidui.VirtualRowState) {
 	row := b.rows[i]
+	if row.tall {
+		b.paintTall(r, i, bounds, state.Focused)
+		return
+	}
 	if row.current || state.Hovered && row.choose != nil {
 		r.Fill(bounds, 4, r.Theme.SidebarAccent)
 	}
@@ -401,6 +430,58 @@ func (b *sidebar) paint(r *fluidui.Renderer, i int, bounds fluidui.Rect, state f
 	}
 }
 
+// paintTall draws a connection on two lines. Both of its rows draw all of it, and the list cuts off the other half.
+func (b *sidebar) paintTall(r *fluidui.Renderer, i int, bounds fluidui.Rect, focused bool) {
+	row, first := b.rows[i], i
+	if row.lower {
+		first--
+		bounds.Y -= bounds.H
+	}
+	line := bounds.H
+	bounds.H *= 2
+	hovered := b.list.Hovered() == first || b.list.Hovered() == first+1
+	quiet := r.Theme.MutedForeground
+	if emphasized(row.owner) {
+		tint := colors[row.owner.Color]
+		tint.A = 77 // dark on the dark theme and light on the light one
+		if hovered {
+			tint.A = 102
+		}
+		r.Fill(fluidui.Rect{X: bounds.X, Y: bounds.Y + 1, W: bounds.W, H: bounds.H - 2}, 4, tint)
+		quiet = r.Theme.SidebarForeground // grey is hard to read on a colour
+	} else if hovered {
+		r.Fill(bounds, 4, r.Theme.SidebarAccent)
+	}
+	if focused { // the list would draw a ring around one line; this lasts until all rows are drawn
+		r.Theme.Ring = color.NRGBA{}
+	}
+	if b.list.Focused() == first && r.Theme.Ring == (color.NRGBA{}) {
+		r.Border(bounds.Inset(1), 4, 1, r.Theme.SidebarRing)
+	}
+	bar, ok := colors[row.owner.Color]
+	if !ok {
+		bar = r.Theme.Border
+	}
+	x := bounds.X + 6 + float64(row.depth*sideIndent)
+	r.Fill(fluidui.Rect{X: x, Y: bounds.Y + 7, W: 4, H: bounds.H - 14}, 2, bar)
+	x += 14
+	_ = r.DrawIcon(fluidui.Rect{X: x, Y: bounds.Y + (bounds.H-18)/2, W: 18, H: 18}, row.icon, fluidui.IconOptions{Color: quiet, StrokeWidth: 1.75})
+	x += 28
+	right := bounds.X + bounds.W - 6
+	if hovered {
+		right -= menuWidth - 6
+		_ = r.DrawIcon(fluidui.Rect{X: right + 2, Y: bounds.Y + (bounds.H-16)/2, W: 16, H: 16}, lucide.Ellipsis, fluidui.IconOptions{Color: r.Theme.SidebarForeground})
+	} else {
+		w, _ := r.Measure(row.kind, 12, 400)
+		badge := fluidui.Rect{X: right - w - 14, Y: bounds.Y + (bounds.H-20)/2, W: w + 14, H: 20}
+		r.Fill(badge, 10, r.Theme.Accent)
+		drawText(r, fluidui.Rect{X: badge.X + 7, Y: badge.Y, W: w + 1, H: badge.H}, row.kind, 12, 400, r.Theme.AccentForeground)
+		right = badge.X - 6
+	}
+	drawText(r, fluidui.Rect{X: x, Y: bounds.Y + 5, W: max(0, right-x), H: line - 4}, row.text, 14, 500, r.Theme.SidebarForeground)
+	drawText(r, fluidui.Rect{X: x, Y: bounds.Y + line, W: max(0, right-x), H: line - 6}, row.detail, 12, 400, quiet)
+}
+
 func (b *sidebar) press(i int, x, y float64) bool {
 	row, bounds := b.rows[i], b.list.RowBounds(i)
 	switch {
@@ -422,6 +503,10 @@ func (b *sidebar) key(i int, key fluidui.Key, mods fluidui.Modifiers) bool {
 	}
 	row := b.rows[i]
 	switch {
+	case key == fluidui.KeyDown && row.tall && b.list.Selected() == i: // over its second row
+		if i+2 < len(b.rows) {
+			b.list.Select(i + 2)
+		}
 	case (key == fluidui.KeyEnter || key == fluidui.KeySpace) && row.choose != nil:
 		row.choose()
 	case key == fluidui.KeyRight && row.branch && !row.open, key == fluidui.KeyLeft && row.branch && row.open:
@@ -461,7 +546,7 @@ func (b *sidebar) tableMenu(c db.Connection, schema string, t db.Table) []menuIt
 func tableQuery(c db.Connection, schema, table string) string {
 	e := engineOf(c.Engine)
 	if e.query != nil {
-		return e.query(table)
+		return e.query(schema, table)
 	}
 	name := quoteName(c.Engine, table)
 	if e.schemas != "none" {

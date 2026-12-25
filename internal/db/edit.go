@@ -156,6 +156,8 @@ func risk(t []token) string {
 		return "Permanently removes " + what + "."
 	case t[0].is("TRUNCATE"):
 		return "Removes every row of the table."
+	case len(t) > 3 && t[0].is("CREATE") && t[1].is("OR") && t[2].is("REPLACE") && (t[3].is("TABLE") || t[3].is("TEMP", "TEMPORARY") && len(t) > 4 && t[4].is("TABLE")):
+		return "Permanently removes the table that has this name, with its data."
 	case t[0].is("ALTER"):
 		for i := range t[:len(t)-1] {
 			if t[i].is("DROP") && !t[i+1].is("NOT", "DEFAULT", "CONSTRAINT", "INDEX", "KEY", "PRIMARY", "FOREIGN", "CHECK", "IDENTITY", "EXPRESSION") {

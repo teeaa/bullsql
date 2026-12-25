@@ -101,7 +101,7 @@ func (t *TableDef) fillNames() {
 }
 
 func (c *sqlConn) createTable(t TableDef) []string {
-	stmts := []string{c.dialect.createTable(c, t, t.Name)}
+	stmts := append(c.dialect.beforeTable(c, t), c.dialect.createTable(c, t, t.Name))
 	for _, ix := range t.Indexes {
 		stmts = append(stmts, c.dialect.createIndex(c, t, ix))
 	}

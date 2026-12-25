@@ -72,12 +72,16 @@ func TestDesigner(t *testing.T) {
 				t.Fatalf("%v\n%s", err, strings.Join(plan, ";\n"))
 			}
 		}
-		idType := map[string]string{Postgres: "integer", MySQL: "int", SQLite: "INTEGER", SQLServer: "int"}[c.engine]
+		idType := map[string]string{Postgres: "integer", MySQL: "int", SQLite: "INTEGER", SQLServer: "int", DuckDB: "INTEGER"}[c.engine]
+		onDelete, clear := "CASCADE", "SET NULL"
+		if c.engine == DuckDB { // which has neither
+			onDelete, clear = "NO ACTION", "NO ACTION"
+		}
 		create(TableDef{Name: "team", Columns: []ColumnDef{{Name: "id", Type: idType}}, PrimaryKey: []string{"id"}})
 		create(TableDef{Name: "person", PrimaryKey: []string{"id"},
 			Columns:     []ColumnDef{{Name: "id", Type: idType, AutoInc: true}, {Name: "a", Type: "varchar(20)", Default: "'it''s'"}, {Name: "b", Type: "varchar(20)", Nullable: true}, {Name: "team", Type: idType, Nullable: true}},
 			Indexes:     []IndexDef{{Columns: []string{"a", "b"}, Unique: true}},
-			ForeignKeys: []ForeignKey{{Columns: []string{"team"}, RefSchema: refSchema(c), RefTable: "team", RefColumns: []string{"id"}, OnDelete: "CASCADE", OnUpdate: "NO ACTION"}}})
+			ForeignKeys: []ForeignKey{{Columns: []string{"team"}, RefSchema: refSchema(c), RefTable: "team", RefColumns: []string{"id"}, OnDelete: onDelete, OnUpdate: "NO ACTION"}}})
 		run(t, s, "INSERT INTO team VALUES (1)")
 		run(t, s, "INSERT INTO person (b, team) VALUES ('one', 1)")
 		run(t, s, "INSERT INTO person (a, b, team) VALUES ('5', 'two', 1)")
@@ -106,7 +110,7 @@ func TestDesigner(t *testing.T) {
 			d.Columns = d.Columns[:len(d.Columns)-1]
 			d.Indexes[0].Unique = false
 			d.Indexes[0].Columns = []string{"b"}
-			d.ForeignKeys[0].OnDelete = "SET NULL"
+			d.ForeignKeys[0].OnDelete = clear
 		})
 		if b := column(def, "b"); !b.Nullable || b.Default != "42" || !strings.HasPrefix(strings.ToLower(b.Type), "int") {
 			t.Errorf("column b: %+v", *b)
@@ -115,6 +119,9 @@ func TestDesigner(t *testing.T) {
 			t.Errorf("index: %+v", ix)
 		}
 		run(t, s, "INSERT INTO people (a) VALUES ('three')")
+		if clear != "SET NULL" {
+			run(t, s, "UPDATE people SET team = NULL")
+		}
 		run(t, s, "DELETE FROM team")
 		if got := rowsJSON(t, run(t, s, "SELECT * FROM people ORDER BY id")); got != `{ "id": 1, "b": 7, "a": "one", "team": null }`+"\n"+`{ "id": 2, "b": 5, "a": "two", "team": null }`+"\n"+`{ "id": 3, "b": 42, "a": "three", "team": null }`+"\n" {
 			t.Errorf("after changes:\n%s", got)

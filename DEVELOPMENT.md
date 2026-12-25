@@ -4,7 +4,7 @@
 
 BullSQL is written in Go with [Wails 3](https://v3.wails.io). Its interface uses FluidUI, the experimental toolkit in Wails that draws on the GPU, so there is no web frontend. [WAILS3_2-MIGRATION.md](WAILS3_2-MIGRATION.md) explains how it works and what to watch out for.
 
-You need Go 1.27, [Task](https://taskfile.dev), and the Wails command line tool:
+You need Go 1.27, a C compiler (DuckDB is written in C++), [Task](https://taskfile.dev), and the Wails command line tool:
 
 ```bash
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
@@ -26,7 +26,7 @@ task package
 task db-up
 ```
 
-`task db-stop` stops them and keeps their data. The user is `postgres`, `root` or `sa` (SQL Server), and the password is `test`. Each server has two databases, `shop` and `bookclub`.
+`task db-stop` stops them and keeps their data. The user is `postgres`, `root` (MySQL, MariaDB and MongoDB) or `sa` (SQL Server), and the password is `test`. Each server has two databases, `shop` and `bookclub`.
 
 | Engine | Address |
 |---|---|
@@ -35,11 +35,12 @@ task db-up
 | MariaDB | `127.0.0.1:33079` |
 | SQL Server | `127.0.0.1:14339` |
 | DynamoDB | `http://127.0.0.1:18000`, region `eu-west-1`, access key and secret `test` |
+| MongoDB | `127.0.0.1:27019` |
 | Redis | `127.0.0.1:63799`, password `test`, leave the user empty |
 
 DynamoDB has no databases, so its tables start with `shop-` or `bookclub-` instead. Redis numbers its databases: `0` is the shop and `1` is the book club.
 
-There are queries to try for [PostgreSQL](docs/example-queries/postgres.md), [MySQL and MariaDB](docs/example-queries/mysql.md), [SQL Server](docs/example-queries/sqlserver.md), [SQLite](docs/example-queries/sqlite.md), [DynamoDB](docs/example-queries/dynamodb.md) and [Redis](docs/example-queries/redis.md).
+There are queries to try for [PostgreSQL](docs/example-queries/postgres.md), [MySQL and MariaDB](docs/example-queries/mysql.md), [SQL Server](docs/example-queries/sqlserver.md), [SQLite](docs/example-queries/sqlite.md), [DuckDB](docs/example-queries/duckdb.md), [MongoDB](docs/example-queries/mongodb.md), [DynamoDB](docs/example-queries/dynamodb.md) and [Redis](docs/example-queries/redis.md).
 
 The samples load only into empty servers. To load them again, run `task db-clear` first. That deletes everything in these databases.
 

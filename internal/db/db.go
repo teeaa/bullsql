@@ -14,6 +14,8 @@ const (
 	SQLServer = "sqlserver"
 	Dynamo    = "dynamodb"
 	Redis     = "redis"
+	DuckDB    = "duckdb"
+	MongoDB   = "mongodb"
 )
 
 // Connection is a saved connection. The password is never part of it.
@@ -30,7 +32,7 @@ type Connection struct {
 	User      string `json:"user"` // the access key ID for DynamoDB
 	Database  string `json:"database"`
 	TLS       string `json:"tls"`  // disable, prefer, require or verify-full
-	File      string `json:"file"` // SQLite
+	File      string `json:"file"` // SQLite and DuckDB
 	Profile   string `json:"profile"`
 	Region    string `json:"region"`
 	Endpoint  string `json:"endpoint"`
@@ -113,6 +115,10 @@ var engines = map[string]engine{
 	Redis: {func(ctx context.Context, c Connection, password string) (Conn, error) {
 		return openRedis(ctx, c, password)
 	}, redisSyntax},
+	DuckDB: {openWith(func() dialect { return duckdbDialect{} }), duckdbSyntax},
+	MongoDB: {func(ctx context.Context, c Connection, password string) (Conn, error) {
+		return openMongo(ctx, c, password)
+	}, mongoSyntax},
 }
 
 func Open(ctx context.Context, c Connection, password string) (Conn, error) {

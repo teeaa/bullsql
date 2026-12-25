@@ -10,7 +10,7 @@
 
 ![BullSQL with a script of two queries, a result tab for each, and connections to four kinds of database in the sidebar](assets/queries.png)
 
-PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DynamoDB and Redis, side by side in one window. Every tab carries the colour of its connection, so you always know whose tables you are about to trample.
+PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, MongoDB, DynamoDB and Redis, side by side in one window. Every tab carries the colour of its connection, so you always know whose tables you are about to trample.
 
 ## Safety
 
@@ -22,7 +22,7 @@ Give each connection a colour, and emphasise the ones that matter. An emphasised
 
 ### A second chance
 
-BullSQL asks before it runs an `UPDATE` or `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE` or a Redis `FLUSHALL`. It shows the statement and says what is wrong with it.
+BullSQL asks before it runs an `UPDATE` or `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE`, a Redis `FLUSHALL` or a MongoDB `deleteMany({})`. It shows the statement and says what is wrong with it.
 
 <p align="center">
   <img width="384" alt="Warning that an UPDATE on production changes every row because there is no WHERE" src="assets/risky-query.png" />
@@ -48,6 +48,14 @@ Query DynamoDB with PartiQL, in the same editor and with the same results. Lists
 
 ![Query on a DynamoDB table, with the items of each order shown as JSON](assets/dynamodb.png)
 
+### MongoDB as in its shell
+
+Write `db.users.find({age: 5})` as you would in `mongosh`. Nested documents and lists show up as JSON, and BullSQL suggests collections, methods and fields. It does not run JavaScript, so there are no variables or functions.
+
+### Files with DuckDB
+
+Open a DuckDB database, and query CSV, Parquet and JSON files next to its tables.
+
 ### Commands for Redis
 
 Write Redis commands in the same editor, one on each line. The sidebar groups keys by the part before the first colon, and opening a group shows each key with its type, time to live and value.
@@ -64,7 +72,7 @@ Right-click a row and choose **Modify…**. Nothing reaches the database until y
 
 ### Design a table
 
-Create and change columns, indexes and foreign keys without looking up the `ALTER TABLE` syntax again. This works in every database except DynamoDB and Redis, which have no tables with a fixed structure.
+Create and change columns, indexes and foreign keys without looking up the `ALTER TABLE` syntax again. This works in every database except MongoDB, DynamoDB and Redis, which have no tables with a fixed structure.
 
 ![Table designer with the columns, indexes and foreign keys of a table](assets/structure.png)
 
@@ -77,7 +85,7 @@ You see the SQL first, and exactly that SQL runs. You can also open it in a quer
 ## Everyday work
 
 - **Results:** copy rows as JSON, export them as CSV, or move a result to its own window. Numbers keep their exact digits.
-- **Import and export:** save all tables or a chosen few as SQL, or a single table as CSV, and load them back. DynamoDB tables use JSON.
+- **Import and export:** save all tables or a chosen few as SQL, or a single table as CSV, and load them back. DynamoDB tables and MongoDB collections use JSON.
 - **Search:** filter the tables of all your connections at once, by table name or also by column.
 - **Formatting:** right-click a query to tidy up its layout or put its keywords in capitals.
 - **Notifications:** turn them on in Settings to hear when a long query finishes while you are in another app.
@@ -128,6 +136,14 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - SQL exports from Postgres, MySQL and SQL Server leave out views, functions and triggers. The app lists what it skipped.
 - `.sql` files made by `pg_dump` need `--inserts`, because `COPY … FROM stdin` is not supported.
 - MySQL cannot undo table changes, so an import that fails partway leaves the earlier statements applied.
+- Only one program at a time can open a DuckDB file. BullSQL holds it until you choose **Disconnect**.
+- DuckDB has no `ON DELETE CASCADE`, and it cannot change some rows that a foreign key refers to, such as those of a table with lists.
+- The table designer cannot turn auto-increment on or off for a DuckDB column that already exists. In a new table, it makes a sequence.
+- An SQL export from DuckDB leaves out macros, comments and types other than `ENUM`. The app lists what it skipped.
+- MongoDB statements are read as `mongosh` would, but without JavaScript, `use` or transactions. `db.runCommand` reaches what has no method of its own.
+- In MongoDB, **Modify…** works for the documents that `find` returns, but not for their lists and nested documents.
+- The fields of a MongoDB collection in the sidebar come from its first 20 documents, because nothing declares them. A field that is missing looks like one that is `null`.
+- A MongoDB import that fails partway keeps the documents before the error.
 - SQL Server has to be version 2017 or later.
 - SQL Server runs statements that belong together, such as a `DECLARE` and what follows it, as one batch. If a batch returns several results, only the first is shown.
 - `GO` with a number, which repeats a batch, is not supported.

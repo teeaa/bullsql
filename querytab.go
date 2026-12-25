@@ -27,7 +27,7 @@ import (
 
 const longRun = 10 * time.Second // the settings dialog mentions it
 
-var changesSchema = regexp.MustCompile(`(?i)^\s*(create|alter|drop|rename)\b`)
+var changesSchema = regexp.MustCompile(`(?i)^\s*(create|alter|drop|rename)\b|\.(create|drop)(Collection|View|Database)?\(`)
 
 type message struct {
 	statement string // shown when there are several messages
@@ -167,7 +167,7 @@ func (q *queryTab) drawBar() {
 	for _, c := range q.connections {
 		connections = append(connections, option{c.ID, c.Name})
 	}
-	bar = append(bar, mark(c, lucide.Database),
+	bar = append(bar, mark(c, engineOf(c.Engine).icon),
 		choice("connection-"+id, c.ID, connections, func(connection string) {
 			q.change(func(t *store.Tab) { t.ConnectionID = connection })
 			q.screen.refresh()

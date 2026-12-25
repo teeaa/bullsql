@@ -13,13 +13,19 @@ import (
 	"time"
 )
 
-// SQLite tests always run. The others need `task test:db`, which starts the
+// SQLite and DuckDB tests always run. The others need `task test:db`, which starts the
 // databases in docker-compose.yml.
 var servers = map[string]Connection{
 	"postgres":  {Engine: Postgres, Host: "127.0.0.1", Port: 54329, User: "postgres", TLS: "prefer"},
 	"mysql":     {Engine: MySQL, Host: "127.0.0.1", Port: 33069, User: "root", TLS: "prefer"},
 	"mariadb":   {Engine: MySQL, Host: "127.0.0.1", Port: 33079, User: "root", TLS: "disable"},
 	"sqlserver": {Engine: SQLServer, Host: "127.0.0.1", Port: 14339, User: "sa", TLS: "prefer"},
+}
+
+// files need no server. The names hold characters that need escaping in a URL.
+var files = map[string]Connection{
+	"sqlite": {Engine: SQLite, File: "a b?#%.db"},
+	"duckdb": {Engine: DuckDB, File: "a b#+&.duckdb"},
 }
 
 func open(t *testing.T, c Connection) *sqlConn {
@@ -37,12 +43,12 @@ func fresh(t *testing.T, name string, n int) []*sqlConn {
 	t.Helper()
 	var out []*sqlConn
 	for i := range n {
-		if name == "sqlite" {
-			path := filepath.Join(t.TempDir(), "a b?#%.db") // characters that need escaping in a URL
-			if err := os.WriteFile(path, nil, 0o600); err != nil {
+		if file, ok := files[name]; ok {
+			file.File = filepath.Join(t.TempDir(), file.File)
+			if err := os.WriteFile(file.File, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			out = append(out, open(t, Connection{Engine: SQLite, File: path}))
+			out = append(out, open(t, file))
 			continue
 		}
 		c := servers[name]
@@ -69,9 +75,9 @@ func fresh(t *testing.T, name string, n int) []*sqlConn {
 }
 
 func eachEngine(t *testing.T, test func(t *testing.T, name string)) {
-	for _, name := range []string{"sqlite", "postgres", "mysql", "mariadb", "sqlserver"} {
+	for _, name := range []string{"sqlite", "duckdb", "postgres", "mysql", "mariadb", "sqlserver"} {
 		t.Run(name, func(t *testing.T) {
-			if name != "sqlite" && os.Getenv("BULLSQL_TEST_DB") == "" {
+			if _, file := files[name]; !file && os.Getenv("BULLSQL_TEST_DB") == "" {
 				t.Skip("run with task test:db")
 			}
 			t.Parallel()
@@ -175,7 +181,7 @@ func schemaName(c *sqlConn) string {
 	switch c.engine {
 	case Postgres:
 		return "public"
-	case SQLite:
+	case SQLite, DuckDB:
 		return "main"
 	case SQLServer:
 		return "dbo"
@@ -198,6 +204,7 @@ func TestCancelStopsTheQueryAndKeepsTheSession(t *testing.T) {
 			MySQL:     "SELECT count(*) FROM information_schema.collations a, information_schema.collations b, information_schema.collations c, information_schema.collations slow_query",
 			SQLite:    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n",
 			SQLServer: "WAITFOR DELAY '00:00:20'",
+			DuckDB:    "SELECT count(*) FROM range(1000000) a, range(1000000) b WHERE a.range + b.range = 7",
 		}[c.engine]
 		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 		defer cancel()
@@ -283,6 +290,26 @@ CREATE INDEX odd_ix ON "weird ""name" (lower(t), big DESC) WHERE f > 0;
 CREATE TABLE log (x);
 CREATE TRIGGER trg AFTER INSERT ON parent BEGIN INSERT INTO log VALUES (CASE WHEN new.a > 1 THEN 'big;' ELSE 'small' END); END;
 CREATE VIEW v AS SELECT * FROM log;`,
+	DuckDB: `
+CREATE SCHEMA "Odd Schema";
+CREATE TYPE mood AS ENUM ('sad', 'it''s ok');
+CREATE TABLE parent (a INT, b TEXT, PRIMARY KEY (a, b));
+INSERT INTO parent VALUES (1, 'x'), (2, 'y;''\');
+CREATE SEQUENCE shared START 500 INCREMENT 5;
+CREATE TABLE "Odd Schema".zone (a INT, b TEXT, PRIMARY KEY (a, b));
+INSERT INTO "Odd Schema".zone FROM parent;
+CREATE TABLE "Odd Schema"."Weird ""Name" (
+  id BIGINT DEFAULT nextval('shared') PRIMARY KEY, big HUGEINT, ub UBIGINT, num DECIMAL(38,20), f DOUBLE, r FLOAT, t TEXT DEFAULT 'a''b', b BLOB, j JSON, ok BOOLEAN NOT NULL DEFAULT true,
+  arr TEXT[], st STRUCT(x INT, "Y z" BLOB[]), mp MAP(TEXT, DECIMAL(3,1)), d DATE, ts TIMESTAMP, tz TIMESTAMPTZ, tm TIME, iv INTERVAL, m mood DEFAULT 'sad', u UUID, bits BIT,
+  twice AS (f * 2), pa INT, pb TEXT, CONSTRAINT "small f" CHECK (f < 1000), FOREIGN KEY (pa, pb) REFERENCES "Odd Schema".zone (a, b));
+INSERT INTO "Odd Schema"."Weird ""Name" (big, ub, num, f, r, t, b, j, ok, arr, st, mp, d, ts, tz, tm, iv, m, u, bits, pa, pb) VALUES
+ (170141183460469231731687303715884105727, 18446744073709551615, 123456789012345678.12345678901234567890, 0.1, 0.1, E'tab\tnl\n''q'' \\ ;-- /* $$ 😀' || chr(0) || '\x', from_hex('00ff27'), '{"a": [1, null, "é"]}', false,
+  ['a,b', NULL, '"q"', 'it''s'], {'x': 1, 'Y z': [from_hex('00ff')]}, MAP {'k''1': 1.5}, 'infinity', '2024-02-29 23:59:59.123456', '2024-02-29 23:59:59.123456+05:30', '12:30:00.5', '1 mon -2 days', 'it''s ok', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '101', 2, 'y;''\'),
+ (NULL, NULL, NULL, '-inf', 'nan', '', '', NULL, true, [], NULL, NULL, '0044-03-15 (BC)', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CREATE UNIQUE INDEX odd_ix ON "Odd Schema"."Weird ""Name" (lower(t), big);
+CREATE INDEX plain ON parent (b, a);
+CREATE VIEW v AS SELECT 1 AS x;
+CREATE MACRO twice(a) AS a * 2;`,
 	SQLServer: `
 CREATE SCHEMA [Odd Schema];
 GO
@@ -335,15 +362,20 @@ func TestExportImportRoundTrip(t *testing.T) {
 		dir := t.TempDir()
 		req := TransferRequest{Format: "sql"}
 		first, notes := export(t, from, filepath.Join(dir, "1.sql"), req)
-		if from.engine != SQLite && !strings.Contains(strings.Join(notes, "\n"), "views: v") {
-			t.Errorf("the skipped view was not reported: %q", notes)
+		again, skipped := "CREATE VIEW v AS SELECT 1 AS x", "views: v" // what the file leaves out
+		switch from.engine {
+		case SQLite:
+			again, skipped = "", ""
+		case DuckDB:
+			again, skipped = "CREATE MACRO twice(a) AS a * 2", "macros: twice"
+		}
+		if !strings.Contains(strings.Join(notes, "\n"), skipped) {
+			t.Errorf("%s was not reported as skipped: %q", skipped, notes)
 		}
 		if err := to.Import(t.Context(), filepath.Join(dir, "1.sql"), req, func(int64) {}); err != nil {
 			t.Fatalf("%v\n%s", err, first)
 		}
-		if from.engine != SQLite { // so that the headers match
-			runAll(t, to, "CREATE VIEW v AS SELECT 1 AS x")
-		}
+		runAll(t, to, again) // so that the headers match
 		second, _ := export(t, to, filepath.Join(dir, "2.sql"), req)
 		if from.engine == Postgres { // partitions became plain tables
 			first = regexp.MustCompile(`(?m)^-- Not included: partitions.*\n`).ReplaceAllString(first, "")
@@ -354,7 +386,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 		if first != second {
 			t.Errorf("the copy differs\n--- first\n%s\n--- second\n%s", first, second)
 		}
-		tables := []string{"parent", map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[from.engine]}
+		tables := []string{"parent", map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, DuckDB: `"Odd Schema"."Weird ""Name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[from.engine]}
 		a, b := from.Session(), to.Session()
 		defer a.Close()
 		defer b.Close()
@@ -373,19 +405,24 @@ func TestResultsShowExactValues(t *testing.T) {
 		MySQL:    {`"big": 18446744073709551615`, `"num": 12345678901234567890.12345678901234567890`, `"b": "0x00ff27"`, `"ts": "2024-02-29 23:59:59.123456"`, `"r": 0.1`, `"bits": "0x0801"`, `"t": ""`, `"v": null`},
 		SQLServer: {`"big": 9223372036854775807`, `"num": 123456789012345678.12345678901234567890`, `"f": 0.1`, `"r": 0.1`, `"b": "0x00ff27"`, `"u": "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"`, `"m": -0.0005`, `"d": "2024-02-29"`,
 			`"dt": "2024-02-29T23:59:59.12"`, `"dt2": "2024-02-29 23:59:59.1234567"`, `"o": "2024-02-29 23:59:59.123 +05:30"`, `"tm": "23:59:59"`, `"ok": false`, `"t": ""`},
+		DuckDB: {`"big": 170141183460469231731687303715884105727`, `"ub": 18446744073709551615`, `"num": 123456789012345678.12345678901234567890`, `"f": 0.1`, `"r": 0.1`, `"f": "-Inf"`, `"b": "0x00ff27"`, `"j": { "a": [ 1, null, "é" ] }`,
+			`"ok": false`, `"d": "infinity"`, `"d": "0044-03-15 (BC)"`, `"ts": "2024-02-29 23:59:59.123456"`, `"tz": "2024-02-29 18:29:59.123456+00"`, `"tm": "12:30:00.5"`, `"u": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"`, `"bits": "101"`, `"t": ""`, `"ub": null`},
 		SQLite: {`"big": 9223372036854775807`, `"f": 0.1`, `"b": "0x00ff27"`, `"d": "2024-02-29"`, `"dt": "2024-02-29T23:59:59.120Z"`, `"twice": 0.2`},
 	}
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]
 		s := c.Session()
 		defer s.Close()
-		if c.engine == MySQL {
+		switch c.engine {
+		case MySQL:
 			run(t, s, "SET time_zone = '+00:00'")
+		case DuckDB:
+			run(t, s, "SET TimeZone = 'UTC'")
 		}
 		for _, stmt := range Split(c.engine, awkward[c.engine]) {
 			run(t, s, stmt.Text)
 		}
-		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[c.engine]
+		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, DuckDB: `"Odd Schema"."Weird ""Name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[c.engine]
 		got := rowsJSON(t, run(t, s, "SELECT * FROM "+table+" ORDER BY id"))
 		for _, part := range want[c.engine] {
 			if !strings.Contains(got, part) {
@@ -491,6 +528,7 @@ func TestOpen(t *testing.T) {
 		"unknown engine": {Engine: "oracle"},
 		"missing file":   {Engine: SQLite, File: missing},
 		"folder":         {Engine: SQLite, File: t.TempDir()},
+		"missing DuckDB": {Engine: DuckDB, File: missing},
 	} {
 		if _, err := Open(t.Context(), c, ""); err == nil {
 			t.Errorf("%s: expected an error", name)

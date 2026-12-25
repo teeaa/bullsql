@@ -28,8 +28,9 @@ type app struct {
 	tabs     store.Tabs
 	pages    map[string]page
 	sidebar  *sidebar
-	renaming string // the tab whose name is an input
-	revealed string // the active tab that was scrolled into view
+	renaming string             // the tab whose name is an input
+	revealed string             // the active tab that was scrolled into view
+	split    map[string]float64 // how wide the panels were before the sidebar was hidden
 }
 
 func newApp(b *Backend) *app {
@@ -44,6 +45,8 @@ func newApp(b *Backend) *app {
 }
 
 func (a *app) content() fluidui.Element {
+	show := iconButton("show-sidebar", "Show sidebar", lucide.PanelLeftOpen, func() { a.showSidebar(true) })
+	show.Widget.Hidden = true
 	return fluidui.FlexColumn(
 		fluidui.NewResizable(fluidui.ResizableProps{Options: fluidui.ResizableOptions{Panels: map[string]fluidui.ResizablePanelOptions{
 			"sidebar": {Size: 22, MinSize: 16, MaxSize: 50},
@@ -52,6 +55,7 @@ func (a *app) content() fluidui.Element {
 			a.sidebar.build().ID("sidebar"),
 			fluidui.FlexColumn(
 				fluidui.FlexRow(
+					show,
 					fluidui.NewScrollArea(fluidui.ScrollAreaProps{}, fluidui.FlexRow().ID("tabs").Height(fluidui.Percent(100)).NoShrink()).
 						ID("tabscroll").WithFlex(fluidui.FlexStyle{Direction: fluidui.Row, Height: fluidui.Percent(100), Grow: 1, Shrink: 1, MinWidth: fluidui.Px(0), Basis: fluidui.Px(0)}),
 					iconButton("new-query", "New query", lucide.Plus, a.newQuery),
@@ -64,6 +68,26 @@ func (a *app) content() fluidui.Element {
 		).ID("split").Fluid().Grow(1).MinHeight(fluidui.Px(0)),
 		fluidui.FlexRow().ID("footer").Height(fluidui.Px(24)).Fluid().NoShrink(),
 	)
+}
+
+// showSidebar also moves the focus between the two buttons, as the pressed one disappears.
+func (a *app) showSidebar(on bool) {
+	next := "hide-sidebar"
+	if !on {
+		next = "show-sidebar"
+		panels, err := a.ui.ResizableLayout("split")
+		a.must(err)
+		a.split = map[string]float64{}
+		for _, p := range panels {
+			a.split[p.ID] = p.Size
+		}
+	}
+	a.show("sidebar", on)
+	a.show("show-sidebar", !on)
+	if on {
+		a.must(a.ui.SetResizableLayout("split", a.split))
+	}
+	a.ui.RestoreFocus(next)
 }
 
 func (a *app) draw() {

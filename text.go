@@ -25,7 +25,7 @@ func address(c db.Connection, port int) string {
 		return cmp.Or(c.Profile, c.Region)
 	}
 	out := c.Host
-	if port != 0 {
+	if port != 0 && !strings.Contains(c.Host, "://") {
 		out += fmt.Sprintf(":%d", port)
 	}
 	if c.Database != "" {
