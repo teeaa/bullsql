@@ -17,7 +17,7 @@ jobs:
   tests:
     name: Tests
     # Same platform as the macOS release build, so Wails needs no extra system packages.
-    # It has no Docker, so only the SQLite tests run. `task test:db` covers the other databases.
+    # It has no Docker, so only the SQLite and DuckDB tests run. `task test:db` covers the other databases.
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

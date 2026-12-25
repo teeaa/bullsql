@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 
+	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
+
 	"bullsql/internal/db"
 )
 
@@ -22,10 +24,28 @@ func TestHomeSchema(t *testing.T) {
 	}
 }
 
+func TestTableQuery(t *testing.T) {
+	for want, engine := range map[string]string{
+		`SELECT * FROM "a"."b-c";`:                          db.DuckDB,
+		`db.getSiblingDB("a").getCollection("b-c").find();`: db.MongoDB,
+		`SCAN 0 MATCH "b-c" COUNT 1000`:                     db.Redis,
+	} {
+		if got := tableQuery(db.Connection{Engine: engine}, "a", "b-c"); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}
+
 func TestEveryEngineIsDescribed(t *testing.T) {
-	for _, id := range []string{db.Postgres, db.MySQL, db.SQLite, db.SQLServer, db.Dynamo, db.Redis} {
+	icons := map[lucide.Icon]string{}
+	for _, id := range []string{db.Postgres, db.MySQL, db.SQLite, db.DuckDB, db.SQLServer, db.MongoDB, db.Dynamo, db.Redis} {
 		if engineOf(id).label == "" || len(db.Keywords(id)) == 0 {
 			t.Errorf("%s has no label or no keywords", id)
 		}
+		icon := engineOf(id).icon
+		if other, taken := icons[icon]; taken || icon == lucide.Invalid {
+			t.Errorf("%s has no icon of its own, %q has it", id, other)
+		}
+		icons[icon] = id
 	}
 }

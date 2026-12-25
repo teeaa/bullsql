@@ -20,7 +20,7 @@ type TableDef struct {
 
 	pkName string // Postgres and SQL Server
 	pkKind string // SQL Server: CLUSTERED or NONCLUSTERED, or empty if making the key again would lose options
-	// SQLite only: why the table cannot be rebuilt, and what a rebuild must restore.
+	// SQLite and DuckDB: why the table cannot be rebuilt, and what a rebuild must restore.
 	noRebuild string
 	triggers  []string
 }
@@ -36,7 +36,7 @@ type ColumnDef struct {
 
 	// MySQL drops whatever MODIFY COLUMN does not repeat.
 	collation, onUpdate, comment string // SQL Server uses the first too
-	defaultName                  string // SQL Server, where a default is a constraint
+	defaultName                  string // SQL Server: the name of its constraint. DuckDB: the nextval of a sequence
 }
 
 type IndexDef struct {

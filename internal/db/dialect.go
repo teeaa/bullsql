@@ -50,6 +50,8 @@ type dialect interface {
 	undoesTableChanges() bool
 	// checkTable refuses what the database does not allow, before anything is planned.
 	checkTable(t TableDef) error
+	// beforeTable returns statements that a new table needs first.
+	beforeTable(c *sqlConn, t TableDef) []string
 	// createTable leaves out indexes, except for unique constraints.
 	createTable(c *sqlConn, t TableDef, name string) string
 	createIndex(c *sqlConn, t TableDef, ix IndexDef) string
@@ -93,6 +95,8 @@ func (standard) isBinary(columnType string) bool { return isBinaryType(columnTyp
 func (standard) undoesTableChanges() bool { return true }
 
 func (standard) checkTable(TableDef) error { return nil }
+
+func (standard) beforeTable(*sqlConn, TableDef) []string { return nil }
 
 func (standard) createTable(c *sqlConn, t TableDef, name string) string {
 	var lines []string

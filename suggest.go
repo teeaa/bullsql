@@ -20,7 +20,7 @@ type suggestion struct {
 type names struct {
 	schemas  []db.Schema
 	home     string   // the schema whose tables need no prefix
-	keywords []string // upper case
+	keywords []string // upper case, except where case matters
 	quote    func(name string) string
 }
 
@@ -240,6 +240,50 @@ func suggest(before, after string, n names, explicit bool) (int, []suggestion) {
 		return result(append(columns(from), keywords...))
 	}
 	return result(append(keywords, columns(from)...))
+}
+
+var (
+	afterDatabase    = regexp.MustCompile(`\bdb\s*(?:\.\s*getSiblingDB\(\s*["']([^"']+)["']\s*\)\s*)?\.\s*$`)
+	usedCollection   = regexp.MustCompile(`\bdb\s*(?:\.\s*getSiblingDB\(\s*["']([^"']+)["']\s*\)\s*)?\.\s*(?:getCollection\(\s*["']([^"']+)["']|([\w$]+)\s*\.)`)
+	beforeMethodName = regexp.MustCompile(`\.\s*$`)
+)
+
+// suggestCalls is suggest for statements such as db.users.find({age: 5}): collections after
+// the database, methods after a collection, and fields with everything else inside a call.
+func suggestCalls(before, after string, n names, explicit bool) (int, []suggestion) {
+	word := lastWord.FindString(before)
+	head := before[:len(before)-len(word)]
+	statement := head[strings.LastIndex(head, ";")+1:]
+	place := afterDatabase.FindStringSubmatch(head)
+	if word == "" && !explicit && place == nil {
+		return 0, nil
+	}
+	var options []suggestion
+	if place != nil {
+		for _, s := range n.schemas {
+			if s.Name == cmp.Or(place[1], n.home) {
+				for _, t := range s.Tables {
+					options = append(options, suggestion{t.Name, "table", s.Name, collectionCall(t.Name)})
+				}
+			}
+		}
+	} else if used := usedCollection.FindStringSubmatch(statement); used != nil && !beforeMethodName.MatchString(head) {
+		if t, ok := find(n.homeFirst(), used[1], used[2]+used[3]); ok {
+			for _, c := range t.Columns {
+				apply := c.Name
+				if !plainName.MatchString(apply) {
+					apply = quoteJSON(apply)
+				}
+				options = append(options, suggestion{c.Name, "column", c.Type, apply})
+			}
+		}
+	}
+	for _, k := range n.keywords {
+		options = append(options, suggestion{k, "keyword", "", k})
+	}
+	needle := strings.ToLower(word)
+	options = slices.DeleteFunc(options, func(o suggestion) bool { return !strings.HasPrefix(strings.ToLower(o.label), needle) })
+	return utf8.RuneCountInString(word), options[:min(len(options), 100)]
 }
 
 // insideText says whether sql ends in a string, comment or quoted name, where suggestions only get in the way.

@@ -29,7 +29,8 @@ type Result struct {
 	DurationMS int64
 	Notice     string
 
-	database int // the number of the one it came from, for Redis
+	database int          // the number of the one it came from, for Redis
+	mongo    *mongoSource // nil if its rows cannot be found again
 }
 
 type ResultView struct {

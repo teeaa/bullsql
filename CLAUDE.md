@@ -1,6 +1,6 @@
 # BullSQL
 
-Desktop client for PostgreSQL, MySQL/MariaDB, SQL Server, SQLite, DynamoDB and Redis. Go and Wails 3, with an interface in FluidUI, the toolkit in Wails that draws on the GPU. There is no web frontend. See README.md for what it does and its known limits.
+Desktop client for PostgreSQL, MySQL/MariaDB, SQL Server, SQLite, DuckDB, MongoDB, DynamoDB and Redis. Go and Wails 3, with an interface in FluidUI, the toolkit in Wails that draws on the GPU. There is no web frontend. See README.md for what it does and its known limits.
 
 ## Commands
 
@@ -12,8 +12,9 @@ Run everything through the `Taskfile`. Do not call `go`, `golangci-lint` or `doc
 | `task build` | Builds into `bin/` |
 | `task shot` | Draws the first window to `bin/shot.png` without opening it |
 | `task package` | Builds `bin/bullsql.app` |
+| `task release:mac VERSION=v0.3.0` | Builds the macOS app of a pushed tag and **publishes it** to that GitHub release |
 | `task lint` | golangci-lint |
-| `task test` | go test, SQLite only |
+| `task test` | go test, SQLite and DuckDB only |
 | `task test:db` | The tests against every engine, in containers it removes afterwards |
 | `task db-up` | Creates and starts the test databases in `docker-compose.yml` |
 | `task db-stop` | Stops them and keeps their data |
@@ -32,7 +33,7 @@ task test -- -run TestSplit
 - `main.go`: the main window and the menus. `backend.go`: `Backend`, which the interface calls for everything about data.
 - The interface: `screen.go` holds what every window has (state, threads, dialogs, small widgets), `app.go` the main window and its tabs, then `sidebar.go`, `querytab.go`, `tabletab.go`, `designer.go` (table designer), `grid.go` (results and the row editor), `editor.go`, `menu.go` and `dialogs.go`.
 - `engines.go` describes the database types, `suggest.go` is autocompletion, `text.go` has small helpers, `theme.json` has the colours.
-- `internal/db`: everything about databases. `Conn` and `Session` in `db.go` are the interfaces, and `engines` there lists the database types. `sql.go` holds what the SQL engines share, and `dialect` in `dialect.go` what each one supplies, in `postgres.go`, `mysql.go`, `sqlserver.go` and `sqlite.go`. `dynamo.go` is DynamoDB and `redis.go` is Redis. `split.go` splits scripts and finds risky statements, `edit.go` changes rows, `format.go` formats SQL, `tabledef.go` and `ddl.go` read and change tables, `transfer.go` and `dump.go` import and export.
+- `internal/db`: everything about databases. `Conn` and `Session` in `db.go` are the interfaces, and `engines` there lists the database types. `sql.go` holds what the SQL engines share, and `dialect` in `dialect.go` what each one supplies, in `postgres.go`, `mysql.go`, `sqlserver.go`, `sqlite.go` and `duckdb.go`. `dynamo.go` is DynamoDB, `redis.go` is Redis, and `mongo.go` is MongoDB, whose statements `mongo_parse.go` reads. `split.go` splits scripts and finds risky statements, `edit.go` changes rows, `format.go` formats SQL, `tabledef.go` and `ddl.go` read and change tables, `transfer.go` and `dump.go` import and export.
 - `internal/store`: connections, tabs and settings as JSON files; passwords in the system keychain.
 
 ## Rules that are easy to break
@@ -48,6 +49,6 @@ task test -- -run TestSplit
 
 ## Tests
 
-- Databases: use `eachEngine` and `fresh` in `internal/db/engines_test.go` for anything that touches SQL. Only SQLite runs without `test:db`. Tests that use the keychain call `keyring.MockInit()`.
+- Databases: use `eachEngine` and `fresh` in `internal/db/engines_test.go` for anything that touches SQL. Only SQLite and DuckDB run without `test:db`. Tests that use the keychain call `keyring.MockInit()`.
 - Interface: `openApp` in `ui_test.go` lays out the real main window without showing it, and `click`, `wait` and `shows` drive it. `WAILS3_2-MIGRATION.md` lists the pitfalls of FluidUI and how to click through the running app.
 - Native file dialogs, notifications and the clipboard need a running Wails app, so the `Backend` methods that use them have no tests.

@@ -31,6 +31,35 @@ tasks:
     cmds:
       - task: "{{.GOOS}}:package"
 
+  release:mac:
+    desc: Builds the macOS app of a pushed tag and adds it to that GitHub release. Takes VERSION=v0.3.0
+    platforms: [darwin]
+    requires:
+      vars: [VERSION]
+    vars:
+      # A clone of the tag, because setting the version changes tracked files and local edits must not get in.
+      CLONE: "{{.BIN_DIR}}/release"
+      ZIP: "{{.BIN_DIR}}/bullsql-darwin-arm64.zip"
+    preconditions:
+      - sh: gh auth status
+        msg: "Install the GitHub command line tool and sign in first: brew install gh, then gh auth login"
+      - sh: gh release view "{{.VERSION}}"
+        msg: "GitHub has no release {{.VERSION}} yet. Push the tag and wait for the Release workflow, which creates it."
+    cmds:
+      - rm -rf "{{.CLONE}}" "{{.ZIP}}"
+      - defer: rm -rf "{{.CLONE}}"
+      - git clone --quiet --depth 1 --branch "{{.VERSION}}" "$(git remote get-url origin)" "{{.CLONE}}"
+      # Finder reads this version. It allows only numbers, so v1.2.0-beta becomes 1.2.0.
+      - |
+        set -e
+        cd "{{.CLONE}}"
+        number="{{trimPrefix "v" .VERSION}}"
+        sed -i.bak "s/^  version: .*/  version: \"${number%%-*}\"/" build/config.yml
+        wails3 task common:update:build-assets
+        wails3 task darwin:package ARCH=arm64 VERSION="{{.VERSION}}"
+      - ditto -c -k --keepParent "{{.CLONE}}/bin/bullsql.app" "{{.ZIP}}"
+      - gh release upload "{{.VERSION}}" "{{.ZIP}}" --clobber
+
   run:
     desc: Runs the application
     cmds:

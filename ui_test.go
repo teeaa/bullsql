@@ -313,3 +313,76 @@ func TestMissing(t *testing.T) {
 		t.Errorf("got %q for a profile, which has a region", got)
 	}
 }
+
+func TestHidingTheSidebarKeepsItsWidth(t *testing.T) {
+	b, _ := newTestBackend(t)
+	a := openApp(t, b)
+	a.must(a.ui.SetResizableLayout("split", map[string]float64{"sidebar": 30, "main": 70}))
+	settle(t, a)
+	before, _ := a.ui.Bounds("sidebar")
+	for range 2 {
+		click(t, a, "hide-sidebar")
+		if main, _ := a.ui.Bounds("main"); a.ui.Visible("filter") || main.W != 1280 {
+			t.Fatalf("the sidebar still takes space: the rest is %v wide", main.W)
+		}
+		click(t, a, "show-sidebar")
+		if after, _ := a.ui.Bounds("sidebar"); after != before || a.ui.Visible("show-sidebar") {
+			t.Fatalf("got %+v, want %+v", after, before)
+		}
+	}
+}
+
+func TestComfortableConnectionsTakeTwoRows(t *testing.T) {
+	b, c := newTestBackend(t)
+	if _, err := b.SaveConnection(db.Connection{Engine: db.SQLite, Name: "Second", File: c.File}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	a.changeSettings(func(s *store.Settings) { s.Density = "comfortable" })
+	settle(t, a)
+	list := a.sidebar.list
+	if list.Count() != 4 {
+		t.Fatalf("got %d rows", list.Count())
+	}
+	a.must(a.ui.Focus("connections"))
+	for _, step := range []struct {
+		key  fluidui.Key
+		want int
+	}{{fluidui.KeyDown, 0}, {fluidui.KeyDown, 2}, {fluidui.KeyDown, 2}, {fluidui.KeyUp, 0}, {fluidui.KeyEnd, 2}} {
+		if a.ui.KeyDown(step.key, false); list.Focused() != step.want {
+			t.Fatalf("%v went to row %d, want %d", step.key, list.Focused(), step.want)
+		}
+	}
+	lower := list.RowBounds(1)
+	a.ui.PointerDown(lower.X+40, lower.Y+5)
+	if !a.sidebar.open[a.connections[0].ID] {
+		t.Error("a click on the second line does not open the connection")
+	}
+}
+
+func TestClosingADialogGivesTheFocusBack(t *testing.T) {
+	b, _ := newTestBackend(t)
+	a := openApp(t, b)
+	click(t, a, "settings")
+	settle(t, a)
+	if a.ui.Focused() == "settings" {
+		t.Fatal("the dialog did not open")
+	}
+	a.ui.KeyDown(fluidui.KeyEscape, false)
+	settle(t, a)
+	settle(t, a)
+	if got := a.ui.Focused(); got != "settings" {
+		t.Errorf("the focus went to %q", got)
+	}
+}
+
+func TestTheSidebarShowsTheVersion(t *testing.T) {
+	defer func(before string) { version = before }(version)
+	for given, want := range map[string]string{"dev": "version dev", "v0.1.2": "v0.1.2"} {
+		version = given
+		b, _ := newTestBackend(t)
+		if !shows(openApp(t, b), want) {
+			t.Errorf("%s does not show as %s", given, want)
+		}
+	}
+}

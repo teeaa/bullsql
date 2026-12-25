@@ -43,3 +43,10 @@ services:
     ports: ["127.0.0.1:63799:6379"]
     volumes: ["./docker/redis.sh:/sample.sh:ro"]
     healthcheck: { test: ["CMD", "test", "-f", "/tmp/ready"], interval: 1s, retries: 60 }
+  mongodb:
+    image: mongo:8
+    environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: test }
+    ports: ["127.0.0.1:27019:27017"]
+    volumes: ["./docker/mongodb.js:/docker-entrypoint-initdb.d/sample.js:ro"]
+    # By its own name, because it already answers on 127.0.0.1 while it loads the sample.
+    healthcheck: { test: ["CMD-SHELL", "mongosh --quiet --host $$HOSTNAME -u root -p test --eval 'db.hello().ok'"], interval: 1s, retries: 60 }

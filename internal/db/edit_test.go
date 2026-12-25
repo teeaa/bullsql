@@ -58,6 +58,24 @@ func TestRisk(t *testing.T) {
 		{SQLServer, "declare @delete int; update statistics t", false},
 		{SQLServer, "create or alter procedure p as delete from t", false},
 		{SQLServer, "create view v as select 1 as a", false},
+		{DuckDB, `update t set a = e'x\' where '`, true},
+		{DuckDB, `delete from t where a like'\'`, false},
+		{DuckDB, "create or replace table t (a int)", true},
+		{DuckDB, "create or replace view v as select 1", false},
+		{DuckDB, "from t select a", false},
+		{MongoDB, "db.t.deleteMany({})", true},
+		{MongoDB, "db.t.deleteMany({a: {$exists: true}})", false},
+		{MongoDB, "db.t.deleteOne({})", false},
+		{MongoDB, "db.t.updateMany({ /* a: 1 */ }, {$set: {b: 1}})", true},
+		{MongoDB, "db.t.updateOne({}, {$set: {b: 1}})", false},
+		{MongoDB, "db.t.drop()", true},
+		{MongoDB, "db.getSiblingDB('x').dropDatabase()", true},
+		{MongoDB, "db.t.aggregate([{$match: {}}, {$out: 'u'}])", true},
+		{MongoDB, "db.t.aggregate([{$match: {a: '$out'}}])", false},
+		{MongoDB, "db.runCommand({delete: 't', deletes: [{q: {a: 1}, limit: 1}, {q: {}, limit: 0}]})", true},
+		{MongoDB, "db.runCommand({update: 't', updates: [{q: {}, u: {$set: {a: 1}}, multi: true}]})", true},
+		{MongoDB, "db.adminCommand({renameCollection: 'a.b', to: 'a.c', dropTarget: true})", true},
+		{MongoDB, "db.t.find({a: 'drop'})", false},
 		{Redis, "-- all of it\n flushall ASYNC", true},
 		{Redis, `"FLUSHDB"`, true},
 		{Redis, "SET FLUSHDB 1", false},
@@ -90,6 +108,10 @@ func TestSourceTable(t *testing.T) {
 		{SQLServer, "select top (5) a.* from dbo.t a order by id", "dbo|t"},
 		{SQLServer, "select top 5 percent * from t", ""},
 		{SQLServer, "select * from t delete from t where id = 1", ""},
+		{DuckDB, "select * from main.T limit 5", "main|T"},
+		{DuckDB, "select * from 'a.parquet'", ""},
+		{DuckDB, "select * exclude (a) from t", ""},
+		{DuckDB, "select * from t using sample 5", ""},
 		{Postgres, "select id as name, name as id from t", ""},
 		{Postgres, "select id name from t", ""},
 		{Postgres, "select id, upper(name) from t", ""},
@@ -123,7 +145,7 @@ func TestUpdateRow(t *testing.T) {
 		runAll(t, c, awkward[c.engine])
 		s := c.Session()
 		defer s.Close()
-		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[c.engine]
+		table := map[string]string{Postgres: `"Odd Schema"."Weird ""Name"`, MySQL: "`weird ``name`", SQLite: `"weird ""name"`, DuckDB: `"Odd Schema"."Weird ""Name"`, SQLServer: "[Odd Schema].[weird ]]name]"}[c.engine]
 		query := "SELECT * FROM " + table + " ORDER BY id"
 		r := run(t, s, query)
 		column := map[string]int{}

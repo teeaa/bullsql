@@ -53,6 +53,7 @@ type syntax struct {
 	mysqlComments  bool // # starts one, -- only before a space, and the server runs /*! */
 	delimiters     bool // the DELIMITER command
 	psqlCommands   bool // a line that starts with a backslash
+	javascript     bool // comments that start with //, and /patterns/
 	// batches is for T-SQL. A line that says GO ends a statement, and one statement can
 	// hold several, because semicolons between them are optional and variables last until GO.
 	batches bool
@@ -281,6 +282,8 @@ func (s *Splitter) Next() (Statement, error) {
 			}
 		case r == '$' && s.syntax.dollarQuotes && !isWord(s.prev):
 			err = s.dollarQuote()
+		case r == '/' && s.syntax.javascript && s.startsPattern():
+			err = s.pattern()
 		case r == '(':
 			s.paren++
 		case r == ')':
@@ -367,6 +370,8 @@ func (s *Splitter) comment(r rune, at int) (bool, error) {
 		_, err = s.skipLine()
 	case r == '#' && s.syntax.mysqlComments:
 		_, err = s.skipLine()
+	case r == '/' && s.syntax.javascript && s.peek("/"):
+		_, err = s.skipLine()
 	case r == '/' && s.peek("*"):
 		if s.syntax.mysqlComments && s.start < 0 && (s.peek("*!") || s.peek("*M!")) {
 			s.start = at // the server runs these
@@ -403,6 +408,34 @@ func (s *Splitter) until(quote rune, escapes bool) error {
 			if _, err := s.read(); err != nil {
 				return err
 			}
+		}
+	}
+}
+
+// startsPattern reports whether the slash just read stands where a value belongs.
+func (s *Splitter) startsPattern() bool {
+	text := s.buf.String()
+	before := strings.TrimRightFunc(text[:len(text)-1], unicode.IsSpace)
+	return before != "" && strings.ContainsRune(":,([", rune(before[len(before)-1]))
+}
+
+// pattern reads the rest of a /pattern/, where a slash inside [] does not end it.
+func (s *Splitter) pattern() error {
+	for inClass := false; ; {
+		r, err := s.read()
+		if err != nil || r == '\n' || r == '/' && !inClass {
+			return err
+		}
+		switch r {
+		case '\\':
+			_, err = s.read()
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		}
+		if err != nil {
+			return err
 		}
 	}
 }
