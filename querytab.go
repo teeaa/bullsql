@@ -544,7 +544,7 @@ func (s *screen) openResultWindow(id, title string) {
 		}
 		var sure atomic.Bool // that nothing is lost, or that the user agreed
 		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			if sure.Load() {
+			if sure.Load() || w.opened.Load() == nil { // a window that fails to open is closed too
 				return
 			}
 			e.Cancel()
