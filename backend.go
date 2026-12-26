@@ -584,7 +584,7 @@ func (b *Backend) UpdateRow(ctx context.Context, id string, row int, changes []d
 }
 
 // editor picks the session that ran the query, since it may hold an open
-// transaction, or a temporary one if that session has ended.
+// transaction, or a temporary one if that session has ended or will once the table has loaded.
 func (b *Backend) editor(ctx context.Context, id string) (heldResult, db.Session, func(), error) {
 	r, err := b.result(id)
 	if err != nil {
@@ -593,7 +593,7 @@ func (b *Backend) editor(ctx context.Context, id string) (heldResult, db.Session
 	b.mu.Lock()
 	s, ok := b.sessions[r.tabID]
 	b.mu.Unlock()
-	if ok && s.connectionID == r.connectionID {
+	if ok && !s.browsing && s.connectionID == r.connectionID {
 		return r, s, func() {}, nil
 	}
 	conn, err := b.conn(r.connectionID)

@@ -315,3 +315,28 @@ func TestSessions(t *testing.T) {
 		}
 	}
 }
+
+func TestEditingWhileTheTableReloads(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "tab", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	runSQL(t, b, "tab", c.ID, "INSERT INTO t VALUES (1)")
+	r, err := b.Browse(t.Context(), "table", c.ID, db.BrowseRequest{Schema: "main", Table: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The session of the reload ends with it, so an edit that borrowed it would open it again and leave it open.
+	_, err = b.query(t.Context(), "table", c.ID, true, func(ctx context.Context, reload db.Session) (*db.Result, error) {
+		_, s, done, err := b.editor(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		if borrowed, ok := s.(tabSession); ok && borrowed.Session == reload {
+			t.Error("the edit borrowed the session of the reload")
+		}
+		return reload.Run(ctx, "SELECT 1", 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
