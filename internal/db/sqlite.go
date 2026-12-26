@@ -177,19 +177,13 @@ func (sqliteDialect) plan(c *sqlConn, have, want TableDef, d diff) ([]string, er
 	}
 
 	// https://www.sqlite.org/lang_altertable.html#otheralter
-	from, to := []string{}, []string{}
-	for _, col := range want.Columns {
-		if col.Orig != "" && col.Locked == "" {
-			from, to = append(from, col.Orig), append(to, col.Name)
-		}
-	}
 	temp := "bullsql_new_" + want.Name
 	tempLit, nameLit := "'"+strings.ReplaceAll(temp, "'", "''")+"'", "'"+strings.ReplaceAll(want.Name, "'", "''")+"'"
 	stmts = append(stmts, "PRAGMA legacy_alter_table = ON", c.dialect.createTable(c, want, temp))
 	autoInc := func(t TableDef) bool {
 		return slices.ContainsFunc(t.Columns, func(col ColumnDef) bool { return col.AutoInc })
 	}
-	stmts = append(stmts, fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s", c.table(want.Schema, temp), c.idents(to), c.idents(from), table))
+	stmts = append(stmts, c.copyRows(want.Columns, table, c.table(want.Schema, temp)))
 	if autoInc(have) && autoInc(want) { // keep the counter, so deleted ids are not handed out again
 		stmts = append(stmts, "DELETE FROM sqlite_sequence WHERE name = "+tempLit,
 			"INSERT INTO sqlite_sequence (name, seq) SELECT "+tempLit+", seq FROM sqlite_sequence WHERE name = "+nameLit)
