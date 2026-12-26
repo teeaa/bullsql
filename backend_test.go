@@ -340,3 +340,20 @@ func TestEditingWhileTheTableReloads(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// lateCancel is cancelled too late to stop the work it is passed to, as nothing gets told.
+type lateCancel struct{ context.Context }
+
+func (lateCancel) Err() error { return context.Canceled }
+
+func TestCancellingAsAConnectionOpens(t *testing.T) {
+	b, c := newTestBackend(t)
+	b.Disconnect(c.ID)
+	if err := b.Connect(lateCancel{context.Background()}, c.ID); err == nil || b.Connected(c.ID) {
+		t.Errorf("it connected anyway: %v", err)
+	}
+	connect(t, b, c) // the user can still change their mind
+	if !b.Connected(c.ID) {
+		t.Error("it does not connect after a cancel")
+	}
+}

@@ -158,8 +158,15 @@ func (b *Backend) Connect(ctx context.Context, id string) error {
 		return err
 	}
 	b.mu.Lock()
-	slot.conn = conn
+	err = ctx.Err() // under the lock, so that Connected is right for whoever cancelled this
+	if err == nil {
+		slot.conn = conn
+	}
 	b.mu.Unlock()
+	if err != nil {
+		conn.Close()
+		return errors.New("Cancelled.")
+	}
 	b.connectionsChanged()
 	return nil
 }
