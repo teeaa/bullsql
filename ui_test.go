@@ -1096,3 +1096,35 @@ func TestClickingASuggestion(t *testing.T) {
 		}
 	}
 }
+
+func TestTryingAgainShowsThatTheTableLoads(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	id := page.tab.ID
+	has := func(id string) bool { _, ok := a.ui.Lookup(id); return ok }
+	failed := func() bool { return !page.busy && has("table-"+id+"-retry") }
+	wait(t, a, "the error", failed) // there is no such table yet
+
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	page.load() // draws at once, and the answer has to wait for the next settle
+	if !has("cancel-"+id) || has("table-"+id+"-retry") {
+		t.Error("the first load still shows the old error, or cannot be cancelled")
+	}
+	wait(t, a, "the rows", func() bool { return has("grid-" + id) })
+
+	runSQL(t, b, "setup", c.ID, "ALTER TABLE t RENAME TO u")
+	page.load()
+	wait(t, a, "another error", failed)
+	page.load()
+	if !has("cancel-"+id) || !has("grid-"+id) || has("table-"+id+"-retry") {
+		t.Error("a later load does not go back to the rows, or cannot be cancelled")
+	}
+	page.cancel()
+	settle(t, a)
+	if !has("grid-"+id) || has("table-"+id+"-retry") {
+		t.Error("cancelling does not go back to the rows")
+	}
+}
