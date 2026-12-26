@@ -28,9 +28,10 @@ type exampleDialect struct{ standard }
 |---|---|
 | `open` | Turns a `Connection` into a pool. Set timeouts and TLS here. |
 | `stream` | Runs one statement. Must stop the query on the server when `ctx` ends, and report affected rows. `readRows` does the reading. |
+| `inTransaction` | Says whether the user has a transaction open. Editing a row joins it, and closing the tab asks first. Finding out must not end or abort it: MySQL commits it on a second `BEGIN`, and DuckDB aborts it. |
 | `listColumns` | Lists every schema, table and column for the sidebar. |
 | `definition` | Returns the statement that creates a view or function, for **Show definition**. |
-| `keyQuery` | Finds the primary key of a table, so that its rows can be edited. |
+| `keyQuery` | Finds the primary key of a table, so that its rows can be edited and its pages have a stable order. Must also accept a view, which has none. |
 | `loadTable` | Reads one table for the designer. Set `Locked` on columns and `Definition` on indexes the designer would damage. |
 | `columnSQL` | Defines one column. |
 | `plan` | Changes a table. `diff` already says what changed. |
@@ -40,11 +41,12 @@ The other methods have a default in `standard`. Read through them and replace th
 
 | Method | Default |
 |---|---|
-| `ident` | `"name"` |
+| `ident` | `"name"`. Suggestions use it too, before there is a connection, so it cannot depend on the server. |
 | `literal` | `'text'`, `x'00ff'`. Must be safe for any text, whatever the session settings are. |
 | `placeholder` | `?` |
 | `maxParameters` | 30000 in one statement |
-| `begin` | `BEGIN` |
+| `begin` | `BEGIN`. Take the write lock here if the database does not wait for it later, as in SQLite. |
+| `lockRow` | No lock. Right only if the database refuses to change a row that someone else changed after the transaction read it. Otherwise add `FOR UPDATE` or similar. |
 | `page` | `LIMIT … OFFSET …` |
 | `isBinary` | Types named like `BLOB`, `BINARY`, `BYTEA` or `BIT` |
 | `undoesTableChanges` | `true`: `CREATE` and `ALTER` can be rolled back |
@@ -65,7 +67,7 @@ A dialect is made for each connection, so it can keep what it learns about the s
 
 Fill in a `syntax`. It decides where statements end, which ones ask before they run, and whether a result can be edited. Its `tokens` pattern comes from `tokenRE`, with the patterns above that function. If the database has a rule that no field covers, add a field to `syntax` and check it in `Splitter`.
 
-If the database does not use SQL, set `lines` when each line is a command, `javascript` when it has `//` comments and `/patterns/`, and `risk` to a function that recognises dangerous ones.
+If the database does not use SQL, set `lines` when each line is a command, `javascript` when it has `//` comments and `/patterns/`, `risk` to a function that recognises dangerous ones, and `changesSchema` to one that recognises those after which the sidebar has to load again.
 
 Mistakes here are dangerous: a string that is read wrongly can hide a `DELETE` without a `WHERE`.
 
@@ -74,7 +76,7 @@ Mistakes here are dangerous: a string that is read wrongly can hide a `DELETE` w
 In `internal/db/db.go`, add a constant and an entry in `engines`:
 
 ```go
-Example: {openWith(func() dialect { return exampleDialect{} }), exampleSyntax},
+Example: openWith(func() dialect { return exampleDialect{} }, exampleSyntax),
 ```
 
 The constant's value is saved in people's connections, so never change it later. The driver goes into `go.mod` with the next `task build`.

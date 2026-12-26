@@ -15,8 +15,6 @@ import (
 	"bullsql/internal/store"
 )
 
-var keyActions = []option{{"NO ACTION", "NO ACTION"}, {"RESTRICT", "RESTRICT"}, {"CASCADE", "CASCADE"}, {"SET NULL", "SET NULL"}, {"SET DEFAULT", "SET DEFAULT"}}
-
 // designer edits the structure of a table. It shows the SQL of the changes and runs exactly that.
 type designer struct {
 	*app
@@ -130,8 +128,12 @@ func (d *designer) build() {
 // redraw follows a change that adds, removes or renames something. Typing does not need it.
 func (d *designer) redraw() { d.post(d.draw) }
 
+// unsaved says whether there are changes that were not applied.
+func (d *designer) unsaved() bool { return d.ready && !reflect.DeepEqual(d.def, d.saved) }
+
 func (d *designer) changed() {
-	same := reflect.DeepEqual(d.def, d.saved)
+	same := !d.unsaved()
+	d.noteDrafts()
 	d.enable(d.id+"-discard", !same && !d.busy)
 	d.enable(d.id+"-review", !d.busy && (d.def.Orig == "" || !same))
 }
@@ -338,6 +340,16 @@ func (d *designer) foreignKeys() fluidui.Element {
 			}
 		}
 	}
+	actions := func(now string) []option {
+		var out []option
+		for _, a := range engineOf(c.Engine).designer.keyActions {
+			out = append(out, option{a, a})
+		}
+		if !slices.Contains(out, option{now, now}) { // whatever the table has now
+			out = append(out, option{now, now})
+		}
+		return out
+	}
 	widths := []float64{0, 0, 0, 130, 130, 36}
 	var rows []fluidui.Element
 	for i := range d.def.ForeignKeys {
@@ -364,8 +376,8 @@ func (d *designer) foreignKeys() fluidui.Element {
 				d.redraw()
 			}),
 			d.columnPicker(id+"-targets", "Referenced columns", targets, &k.RefColumns),
-			choice(id+"-delete", k.OnDelete, keyActions, func(a string) { k.OnDelete = a; d.changed() }).AccessibleName("When deleted").Fluid(),
-			choice(id+"-update", k.OnUpdate, keyActions, func(a string) { k.OnUpdate = a; d.changed() }).AccessibleName("When updated").Fluid(),
+			choice(id+"-delete", k.OnDelete, actions(k.OnDelete), func(a string) { k.OnDelete = a; d.changed() }).AccessibleName("When deleted").Fluid(),
+			choice(id+"-update", k.OnUpdate, actions(k.OnUpdate), func(a string) { k.OnUpdate = a; d.changed() }).AccessibleName("When updated").Fluid(),
 			d.remove(id+"-remove", "Remove foreign key", func() { d.def.ForeignKeys = slices.Delete(d.def.ForeignKeys, i, i+1) })))
 	}
 	return d.section("Foreign keys", "Add foreign key", heads(widths, "Columns", "Refers to table", "Referenced columns", "When deleted", "When updated", ""), rows, func() {

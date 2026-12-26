@@ -81,7 +81,7 @@ BULLSQL_DATA_DIR=/tmp/bullsql WAILS_FLUIDUI_MCP=127.0.0.1:7799 ./bin/bullsql
 task release:mac VERSION=v0.3.0
 ```
 
-This builds the tag as it is on GitHub, not your working copy. It needs the GitHub command line tool: run `brew install gh`, then `gh auth login` once. Running it again replaces the file.
+This builds the tag as it is on GitHub, not your working copy. It needs the GitHub command line tool: run `brew install gh`, then `gh auth login` once. Running it again replaces the file. Both steps also publish a `.sha256` file with the checksum of the app.
 
 For a test release, tag a commit on any branch with a hyphen in the version, such as `v0.3.0-test1`. GitHub marks it as a pre-release, so it does not become the latest version.
 

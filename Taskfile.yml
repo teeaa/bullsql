@@ -46,7 +46,7 @@ tasks:
       - sh: gh release view "{{.VERSION}}"
         msg: "GitHub has no release {{.VERSION}} yet. Push the tag and wait for the Release workflow, which creates it."
     cmds:
-      - rm -rf "{{.CLONE}}" "{{.ZIP}}"
+      - rm -rf "{{.CLONE}}" "{{.ZIP}}" "{{.ZIP}}.sha256"
       - defer: rm -rf "{{.CLONE}}"
       - git clone --quiet --depth 1 --branch "{{.VERSION}}" "$(git remote get-url origin)" "{{.CLONE}}"
       # Finder reads this version. It allows only numbers, so v1.2.0-beta becomes 1.2.0.
@@ -58,7 +58,9 @@ tasks:
         wails3 task common:update:build-assets
         wails3 task darwin:package ARCH=arm64 VERSION="{{.VERSION}}"
       - ditto -c -k --keepParent "{{.CLONE}}/bin/bullsql.app" "{{.ZIP}}"
-      - gh release upload "{{.VERSION}}" "{{.ZIP}}" --clobber
+      # Inside the folder, so that the file names the app without a path.
+      - cd "{{.BIN_DIR}}" && shasum -a 256 "$(basename "{{.ZIP}}")" > "$(basename "{{.ZIP}}").sha256"
+      - gh release upload "{{.VERSION}}" "{{.ZIP}}" "{{.ZIP}}.sha256" --clobber
 
   run:
     desc: Runs the application

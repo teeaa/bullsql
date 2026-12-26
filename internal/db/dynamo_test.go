@@ -1,6 +1,11 @@
 package db
 
 import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +70,44 @@ INSERT INTO "src" VALUE {'pk': 'a', 'n': 12345678901234567890123, 'nested': {'l'
 	os.WriteFile(path, []byte(`{"pk": "plain json"}`), 0o600)
 	if err := d.Import(t.Context(), path, TransferRequest{Tables: []string{"dst"}}, func(int64) {}); err == nil || !strings.Contains(err.Error(), `"Item"`) {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestCancelledDynamoTransfers(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+		reply := "{}"
+		if strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".Scan") { // there is always another page
+			reply = `{"Items": [{"pk": {"S": "a"}}], "LastEvaluatedKey": {"pk": {"S": "a"}}}`
+		}
+		io.WriteString(w, reply)
+	}))
+	defer server.Close()
+	d, err := openDynamo(t.Context(), Connection{Engine: Dynamo, Region: "eu-west-1", User: "test", Endpoint: server.URL}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "items.json")
+	var lines strings.Builder
+	for i := range 26 { // one more than fits in the first request
+		fmt.Fprintf(&lines, `{"Item": {"pk": {"S": "%d"}}}`+"\n", i)
+	}
+	if err := os.WriteFile(path, []byte(lines.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := TransferRequest{Tables: []string{"t"}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := d.Import(ctx, path, req, func(int64) { cancel() }); err == nil || err.Error() != "Cancelled. At least the first 25 items were imported." {
+		t.Errorf("import: got %v", err)
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := d.Export(ctx, path, req, func(int64) { cancel() }); err == nil || err.Error() != "Cancelled." {
+		t.Errorf("export: got %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != lines.String() {
+		t.Error("the cancelled export replaced the file")
 	}
 }
 

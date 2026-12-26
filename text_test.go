@@ -40,13 +40,12 @@ func TestNextName(t *testing.T) {
 }
 
 func TestSummary(t *testing.T) {
-	one := "1"
-	for want, r := range map[string]*db.ResultView{
-		"1 row returned in 1 ms, more available. Careful": {Columns: []db.Column{{Name: "id"}}, Rows: [][]*string{{&one}}, DurationMS: 1, Truncated: true, Notice: "Careful"},
+	for want, r := range map[string]*db.Result{
+		"1 row returned in 1 ms, more available. Careful": {Columns: []db.Column{{Name: "id"}}, Rows: [][]any{{"1"}}, DurationMS: 1, Truncated: true, Notice: "Careful"},
 		"2,000 rows affected in 1 ms":                     {Affected: 2000, DurationMS: 1},
 		"Done in 1 ms. OK":                                {Affected: -1, DurationMS: 1, Notice: "OK"},
 	} {
-		if got := summary(r); got != want {
+		if got := summary(r.View("")); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}

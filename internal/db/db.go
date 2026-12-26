@@ -98,29 +98,50 @@ type Session interface {
 	Close()
 }
 
+// Transactor is a Session that can have a transaction open, which Close rolls back.
+type Transactor interface {
+	// InTransaction also returns true if it cannot find out.
+	InTransaction(ctx context.Context) bool
+}
+
+// appName is what servers show in their lists of connections.
+const appName = "BullSQL"
+
 // engine is one database type.
 type engine struct {
 	open   func(ctx context.Context, c Connection, password string) (Conn, error)
 	syntax syntax
+	quote  func(name string) string // if not standard
 }
 
 // engines holds every database type by the name that connections are saved with.
 var engines = map[string]engine{
-	Postgres:  {openWith(func() dialect { return postgresDialect{} }), postgresSyntax},
-	MySQL:     {openWith(func() dialect { return &mysqlDialect{} }), mysqlSyntax},
-	SQLite:    {openWith(func() dialect { return sqliteDialect{} }), sqliteSyntax},
-	SQLServer: {openWith(func() dialect { return mssqlDialect{} }), mssqlSyntax},
-	Dynamo: {func(ctx context.Context, c Connection, password string) (Conn, error) {
+	Postgres:  openWith(func() dialect { return postgresDialect{} }, postgresSyntax),
+	MySQL:     openWith(func() dialect { return &mysqlDialect{} }, mysqlSyntax),
+	SQLite:    openWith(func() dialect { return sqliteDialect{} }, sqliteSyntax),
+	SQLServer: openWith(func() dialect { return mssqlDialect{} }, mssqlSyntax),
+	Dynamo: {open: func(ctx context.Context, c Connection, password string) (Conn, error) {
 		return openDynamo(ctx, c, password)
-	}, dynamoSyntax},
-	Redis: {func(ctx context.Context, c Connection, password string) (Conn, error) {
+	}, syntax: dynamoSyntax},
+	Redis: {open: func(ctx context.Context, c Connection, password string) (Conn, error) {
 		return openRedis(ctx, c, password)
-	}, redisSyntax},
-	DuckDB: {openWith(func() dialect { return duckdbDialect{} }), duckdbSyntax},
-	MongoDB: {func(ctx context.Context, c Connection, password string) (Conn, error) {
+	}, syntax: redisSyntax},
+	DuckDB: openWith(func() dialect { return duckdbDialect{} }, duckdbSyntax),
+	MongoDB: {open: func(ctx context.Context, c Connection, password string) (Conn, error) {
 		return openMongo(ctx, c, password)
-	}, mongoSyntax},
+	}, syntax: mongoSyntax},
 }
+
+// QuoteName quotes a name the way the engine does in its own statements.
+func QuoteName(engine, name string) string {
+	if quote := engines[engine].quote; quote != nil {
+		return quote(name)
+	}
+	return standard{}.ident(name)
+}
+
+// LowersNames says whether names without quotes become lower case.
+func LowersNames(engine string) bool { return engines[engine].syntax.lowersNames }
 
 func Open(ctx context.Context, c Connection, password string) (Conn, error) {
 	e, ok := engines[c.Engine]

@@ -205,6 +205,25 @@ func TestMongoRun(t *testing.T) {
 	}
 }
 
+func TestMongoPagesNeitherRepeatNorSkipDocuments(t *testing.T) {
+	m := freshMongo(t)
+	s := m.Session()
+	run(t, s, `db.t.insertMany([{_id: 3, same: 7}, {_id: 1, same: 7}, {_id: 4, same: 7}, {_id: 2, same: 7}])`)
+	for desc, want := range map[bool]string{false: "1234", true: "4321"} {
+		got := ""
+		for offset := range 4 {
+			r, err := s.Browse(t.Context(), BrowseRequest{Schema: m.database, Table: "t", OrderBy: "same", Desc: desc, Limit: 1, Offset: offset})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got += cellText(r.Rows[0][0])
+		}
+		if got != want {
+			t.Errorf("descending %v: got %s, want %s", desc, got, want)
+		}
+	}
+}
+
 func TestUpdateMongoDocument(t *testing.T) {
 	m := freshMongo(t)
 	s := m.Session()

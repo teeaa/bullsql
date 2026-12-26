@@ -418,6 +418,11 @@ func mongoRisk(stmt string) string {
 	return ""
 }
 
+func mongoChangesSchema(stmt string) bool {
+	plan, err := mongoParse(stmt, "")
+	return err == nil && slices.Contains([]string{"create", "drop", "dropdatabase", "renamecollection"}, strings.ToLower(plan.command[0].Key))
+}
+
 type mongoParser struct {
 	text string
 	at   int

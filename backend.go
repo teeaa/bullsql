@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"bullsql/internal/db"
@@ -31,19 +33,21 @@ type Backend struct {
 	conns    map[string]*connSlot
 	sessions map[string]tabSession
 	results  map[string]*heldResult
-	tasks    map[string]context.CancelFunc
+	tasks    map[string]*context.CancelFunc // only while they run
+	watchers map[*fluidui.UI]func()
 }
 
 // connSlot has its own lock, so that connecting to a slow server does not
 // block the others and two callers never open the same connection twice.
 type connSlot struct {
-	mu   sync.Mutex
-	conn db.Conn
+	opening sync.Mutex
+	conn    db.Conn // nil while disconnected; Backend.mu guards it
 }
 
 type tabSession struct {
 	connectionID string
 	db.Session
+	browsing bool // ends when the rows are there
 }
 
 // heldResult belongs to one tab or window, and is freed at the latest when that closes.
@@ -54,7 +58,7 @@ type heldResult struct {
 
 func newBackend(s *store.Store) *Backend {
 	return &Backend{store: s, notifier: notifications.New(), conns: map[string]*connSlot{}, sessions: map[string]tabSession{},
-		results: map[string]*heldResult{}, tasks: map[string]context.CancelFunc{}}
+		results: map[string]*heldResult{}, tasks: map[string]*context.CancelFunc{}, watchers: map[*fluidui.UI]func(){}}
 }
 
 // ServiceStartup is called by Wails. The notifier is not a service of its own,
@@ -69,7 +73,7 @@ func (b *Backend) shutdown() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, cancel := range b.tasks {
-		cancel()
+		(*cancel)()
 	}
 	return err
 }
@@ -84,17 +88,22 @@ func (b *Backend) SaveConnection(c db.Connection, password *string) (db.Connecti
 		c.ID = rand.Text()
 		c.Created = time.Now().UnixMilli()
 	}
-	before, _ := b.store.Connection(c.ID)
+	moves := b.leadsElsewhere(c, password)
 	if err := b.store.SaveConnection(c, password); err != nil {
 		return c, err
 	}
-	// A new name or look is no reason to end open sessions.
-	before.Name, before.Color, before.Emphasize, before.Hidden = c.Name, c.Color, c.Emphasize, c.Hidden
-	before.Created, before.LastUsed = c.Created, c.LastUsed
-	if before != c || password != nil {
+	if moves {
 		b.Disconnect(c.ID)
 	}
 	return c, nil
+}
+
+// leadsElsewhere says whether saving c ends its open sessions. A new name or look is no reason to.
+func (b *Backend) leadsElsewhere(c db.Connection, password *string) bool {
+	before, err := b.store.Connection(c.ID)
+	before.Name, before.Color, before.Emphasize, before.Hidden = c.Name, c.Color, c.Emphasize, c.Hidden
+	before.Created, before.LastUsed = c.Created, c.LastUsed
+	return err == nil && (before != c || password != nil)
 }
 
 // Password returns the saved password, to show it or to clone its connection.
@@ -126,7 +135,8 @@ func (b *Backend) open(ctx context.Context, c db.Connection, password *string) (
 	return db.Open(ctx, c, *password)
 }
 
-func (b *Backend) conn(ctx context.Context, id string) (db.Conn, error) {
+// Connect opens a saved connection, unless it is open already. Nothing else opens one.
+func (b *Backend) Connect(ctx context.Context, id string) error {
 	b.mu.Lock()
 	slot := b.conns[id]
 	if slot == nil {
@@ -134,45 +144,148 @@ func (b *Backend) conn(ctx context.Context, id string) (db.Conn, error) {
 		b.conns[id] = slot
 	}
 	b.mu.Unlock()
-	slot.mu.Lock()
-	defer slot.mu.Unlock()
-	if slot.conn != nil {
-		return slot.conn, nil
+	slot.opening.Lock()
+	defer slot.opening.Unlock()
+	if b.Connected(id) {
+		return nil
 	}
+	c, err := b.store.Connection(id)
+	if err != nil {
+		return err
+	}
+	conn, err := b.open(ctx, c, nil)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	slot.conn = conn
+	b.mu.Unlock()
+	b.connectionsChanged()
+	return nil
+}
+
+// Connected does not wait, so the interface can call it while it draws.
+func (b *Backend) Connected(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.conns[id] != nil && b.conns[id].conn != nil
+}
+
+func (b *Backend) conn(id string) (db.Conn, error) {
 	c, err := b.store.Connection(id)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := b.open(ctx, c, nil)
-	if err != nil {
-		return nil, err
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if slot := b.conns[id]; slot != nil && slot.conn != nil {
+		return slot.conn, nil
 	}
-	slot.conn = conn
-	return conn, nil
+	return nil, fmt.Errorf("Connect to “%s” first.", c.Name)
 }
 
 func (b *Backend) Disconnect(id string) {
 	b.mu.Lock()
 	slot := b.conns[id]
-	delete(b.conns, id)
-	var tabs []string
-	for tab, s := range b.sessions {
-		if s.connectionID == id {
-			tabs = append(tabs, tab)
-		}
+	b.mu.Unlock()
+	if slot == nil {
+		return
 	}
+	slot.opening.Lock()
+	defer slot.opening.Unlock()
+	b.mu.Lock()
+	conn := slot.conn
+	slot.conn = nil // first, so that no new session can start
+	tabs := b.tabsWith(func(_, connectionID string) bool { return connectionID == id })
 	b.mu.Unlock()
 	for _, tab := range tabs {
 		b.CloseSession(tab)
 	}
-	if slot != nil {
-		slot.mu.Lock()
-		defer slot.mu.Unlock()
-		if slot.conn != nil {
-			slot.conn.Close()
-			slot.conn = nil
+	if conn != nil {
+		conn.Close()
+		b.connectionsChanged()
+	}
+}
+
+// watch calls refresh on the thread of a window when a connection opens or closes, for as long as the window lives.
+func (b *Backend) watch(ui *fluidui.UI, refresh func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.watchers[ui] = refresh
+}
+
+func (b *Backend) connectionsChanged() {
+	b.mu.Lock()
+	watchers := maps.Clone(b.watchers)
+	b.mu.Unlock()
+	for ui, refresh := range watchers {
+		if !ui.Post(refresh) { // the window has closed
+			b.mu.Lock()
+			delete(b.watchers, ui)
+			b.mu.Unlock()
 		}
 	}
+}
+
+// Work that is lost when a session ends
+
+// tabsWith returns the tabs with a session that can hold unfinished work. b.mu is held.
+func (b *Backend) tabsWith(concerns func(tabID, connectionID string) bool) []string {
+	var out []string
+	for tab, s := range b.sessions {
+		if concerns(tab, s.connectionID) {
+			out = append(out, tab)
+		}
+	}
+	return out
+}
+
+// HasSessions says whether Unfinished has anything to look at.
+func (b *Backend) HasSessions(concerns func(tabID, connectionID string) bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.tabsWith(concerns)) > 0
+}
+
+// Unfinished says what is lost if the sessions of these tabs end now. It asks their servers, for a few seconds at most.
+// An import or export has the ID "transfer" and no connection.
+func (b *Backend) Unfinished(concerns func(tabID, connectionID string) bool) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	names := map[string]string{}
+	for _, t := range b.store.Tabs().Tabs {
+		names[t.ID] = "“" + t.Title + "”"
+	}
+	var lost []string
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	b.mu.Lock()
+	if b.tasks["transfer"] != nil && concerns("transfer", "") {
+		lost = append(lost, "An import or export is still running. It will be cancelled.")
+	}
+	for _, tab := range b.tabsWith(concerns) {
+		s, running := b.sessions[tab], b.tasks[tab] != nil
+		if s.browsing { // it only reads
+			continue
+		}
+		wg.Go(func() {
+			what := ""
+			if running {
+				what = " is still running. It will be cancelled, and an open transaction rolled back."
+			} else if t, ok := s.Session.(db.Transactor); ok && t.InTransaction(ctx) {
+				what = " has an open transaction. It will be rolled back."
+			}
+			if what != "" {
+				mu.Lock()
+				defer mu.Unlock()
+				lost = append(lost, cmp.Or(names[tab], "A query in a window of its own")+what)
+			}
+		})
+	}
+	b.mu.Unlock()
+	wg.Wait()
+	slices.Sort(lost)
+	return lost
 }
 
 // Open tabs
@@ -182,6 +295,9 @@ func (b *Backend) SaveTabs(tabs store.Tabs) { b.store.SaveTabs(tabs) }
 
 func (b *Backend) Settings() store.Settings            { return b.store.Settings() }
 func (b *Backend) SaveSettings(s store.Settings) error { return b.store.SaveSettings(s) }
+
+// Damaged says which files could not be read at startup, or is nil.
+func (b *Backend) Damaged() error { return b.store.Damaged }
 
 // Version is "dev" unless the build was given one.
 func (b *Backend) Version() string { return strings.TrimPrefix(version, "v") }
@@ -210,18 +326,26 @@ func (b *Backend) NotifyFinished(title, text string) error {
 
 // Browsing and queries
 
-// Schema connects if needed and lists every table.
+var schemaTimeout = 2 * time.Minute // tests shorten it
+
+// Schema lists every table.
 func (b *Backend) Schema(ctx context.Context, connectionID string) ([]db.Schema, error) {
-	conn, err := b.conn(ctx, connectionID)
+	conn, err := b.conn(connectionID)
 	if err != nil {
 		return nil, err
 	}
-	return conn.Schema(ctx)
+	ctx, cancel := context.WithTimeout(ctx, schemaTimeout)
+	defer cancel()
+	schemas, err := conn.Schema(ctx)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, errors.New("Reading the tables took too long, so it was stopped. The server may be busy, or another transaction may lock what this reads. Try again later.")
+	}
+	return schemas, err
 }
 
 // Definition returns the statement that creates a view or function.
 func (b *Backend) Definition(ctx context.Context, connectionID, kind, schema, name, id string) (string, error) {
-	conn, err := b.conn(ctx, connectionID)
+	conn, err := b.conn(connectionID)
 	if err != nil {
 		return "", err
 	}
@@ -238,36 +362,51 @@ func (b *Backend) Statements(engine, text string, from, to int, all bool) []db.S
 }
 
 func (b *Backend) Run(ctx context.Context, tabID, connectionID, statement string, limit int) (*db.ResultView, error) {
-	return b.query(ctx, tabID, connectionID, func(ctx context.Context, s db.Session) (*db.Result, error) {
+	return b.query(ctx, tabID, connectionID, false, func(ctx context.Context, s db.Session) (*db.Result, error) {
 		return s.Run(ctx, statement, limit)
 	})
 }
 
+// Browse uses a session for this call only, so that a tab that shows a table takes up no connection to the server.
 func (b *Backend) Browse(ctx context.Context, tabID, connectionID string, req db.BrowseRequest) (*db.ResultView, error) {
-	return b.query(ctx, tabID, connectionID, func(ctx context.Context, s db.Session) (*db.Result, error) {
+	return b.query(ctx, tabID, connectionID, true, func(ctx context.Context, s db.Session) (*db.Result, error) {
 		return s.Browse(ctx, req)
 	})
 }
 
-func (b *Backend) query(ctx context.Context, tabID, connectionID string, run func(context.Context, db.Session) (*db.Result, error)) (*db.ResultView, error) {
+func (b *Backend) query(ctx context.Context, tabID, connectionID string, browsing bool, run func(context.Context, db.Session) (*db.Result, error)) (*db.ResultView, error) {
 	ctx, done := b.task(ctx, tabID)
 	defer done()
-	conn, err := b.conn(ctx, connectionID)
+	conn, err := b.conn(connectionID)
 	if err != nil {
 		return nil, err
 	}
 	b.store.Touch(connectionID)
 	b.mu.Lock()
+	if slot := b.conns[connectionID]; slot == nil || slot.conn != conn { // disconnected just now
+		b.mu.Unlock()
+		return nil, errors.New("Cancelled.")
+	}
 	s, ok := b.sessions[tabID]
-	if ok && s.connectionID != connectionID {
+	if ok && (browsing || s.connectionID != connectionID) {
 		go s.Close()
 		ok = false
 	}
 	if !ok {
-		s = tabSession{connectionID, conn.Session()}
+		s = tabSession{connectionID, conn.Session(), browsing}
 		b.sessions[tabID] = s
 	}
 	b.mu.Unlock()
+	if browsing {
+		defer func() {
+			s.Close()
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.sessions[tabID] == s { // not that of a newer call
+				delete(b.sessions, tabID)
+			}
+		}()
+	}
 	result, err := run(ctx, s.Session)
 	if err != nil {
 		return nil, err
@@ -289,10 +428,18 @@ func (b *Backend) task(ctx context.Context, id string) (context.Context, func())
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if old := b.tasks[id]; old != nil {
-		old()
+		(*old)()
 	}
-	b.tasks[id] = cancel
-	return ctx, cancel
+	mine := &cancel
+	b.tasks[id] = mine
+	return ctx, func() {
+		cancel()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.tasks[id] == mine {
+			delete(b.tasks, id)
+		}
+	}
 }
 
 // Cancel stops the work running under a tab's ID, or "transfer" for an import
@@ -301,7 +448,7 @@ func (b *Backend) Cancel(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cancel := b.tasks[id]; cancel != nil {
-		cancel()
+		(*cancel)()
 	}
 }
 
@@ -411,8 +558,8 @@ func (b *Backend) EditRow(ctx context.Context, id string, row int) ([]db.Field, 
 	return s.Fields(ctx, r.Result, row)
 }
 
-// UpdateRow saves changes to one row and returns its cells as they are now.
-func (b *Backend) UpdateRow(ctx context.Context, id string, row int, changes []db.Change) ([]*string, error) {
+// UpdateRow saves changes to one row and returns the result with that row as it is now.
+func (b *Backend) UpdateRow(ctx context.Context, id string, row int, changes []db.Change) (*db.ResultView, error) {
 	r, s, done, err := b.editor(ctx, id)
 	if err != nil {
 		return nil, err
@@ -424,14 +571,16 @@ func (b *Backend) UpdateRow(ctx context.Context, id string, row int, changes []d
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if held := b.results[id]; held != nil {
-		// An export may be reading the old one, so replace it instead of changing it.
-		next := *held.Result
-		next.Rows = slices.Clone(next.Rows)
-		next.Rows[row] = cells
-		held.Result = &next
+	held := b.results[id]
+	if held == nil { // released meanwhile
+		held = &r
 	}
-	return db.ViewRow(cells), nil
+	// An export may be reading the old one, so replace it instead of changing it.
+	next := *held.Result
+	next.Rows = slices.Clone(next.Rows)
+	next.Rows[row] = cells
+	held.Result = &next
+	return next.View(id), nil
 }
 
 // editor picks the session that ran the query, since it may hold an open
@@ -447,7 +596,7 @@ func (b *Backend) editor(ctx context.Context, id string) (heldResult, db.Session
 	if ok && s.connectionID == r.connectionID {
 		return r, s, func() {}, nil
 	}
-	conn, err := b.conn(ctx, r.connectionID)
+	conn, err := b.conn(r.connectionID)
 	if err != nil {
 		return r, nil, nil, err
 	}
@@ -458,7 +607,7 @@ func (b *Backend) editor(ctx context.Context, id string) (heldResult, db.Session
 // Table designer
 
 func (b *Backend) designer(ctx context.Context, connectionID string) (db.Designer, error) {
-	conn, err := b.conn(ctx, connectionID)
+	conn, err := b.conn(connectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +650,7 @@ type ExportResult struct {
 }
 
 func (b *Backend) Export(ctx context.Context, connectionID, name string, req db.TransferRequest, progress func(int64)) (ExportResult, error) {
-	conn, err := b.conn(ctx, connectionID)
+	conn, err := b.conn(connectionID)
 	if err != nil {
 		return ExportResult{}, err
 	}
@@ -516,7 +665,7 @@ func (b *Backend) Export(ctx context.Context, connectionID, name string, req db.
 }
 
 func (b *Backend) Import(ctx context.Context, connectionID, path string, req db.TransferRequest, progress func(int64)) error {
-	conn, err := b.conn(ctx, connectionID)
+	conn, err := b.conn(connectionID)
 	if err != nil {
 		return err
 	}

@@ -36,6 +36,7 @@ func run() error {
 		return err
 	}
 	backend := newBackend(state)
+	main := newApp(backend)
 
 	var window *application.WebviewWindow
 	wails := application.New(application.Options{
@@ -50,13 +51,22 @@ func run() error {
 				window.Focus()
 			},
 		},
+		ShouldQuit: func() bool {
+			ok := main.mayQuit(application.Get().Quit)
+			if !ok { // the question is in the window
+				go func() {
+					window.UnMinimise()
+					window.Focus()
+				}()
+			}
+			return ok
+		},
 		OnShutdown: func() {
 			if err := backend.shutdown(); err != nil {
 				log.Print("could not save the open tabs: ", err)
 			}
 		},
 	})
-	main := newApp(backend)
 	// Menus and the store may call before the window has opened, or on other threads.
 	onMain := func(do func()) func() {
 		return func() {
@@ -114,10 +124,14 @@ func run() error {
 
 	window, err = main.open(application.FluidUIWindowOptions{
 		Name: "main", Title: "BullSQL", Width: 1280, Height: 800, MinWidth: 800, MinHeight: 500, UseApplicationMenu: true,
-	}, main.content(), func() {})
+	}, main.content(), main.showDamaged)
 	if err != nil {
 		return err
 	}
-	window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { wails.Quit() })
+	// Closing this window quits, and quitting closes it, unless the user wants to keep what would be lost.
+	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		go wails.Quit()
+	})
 	return wails.Run()
 }

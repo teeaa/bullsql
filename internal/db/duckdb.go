@@ -45,6 +45,20 @@ func (duckdbDialect) open(_ context.Context, c Connection, _ string) (*sql.DB, e
 	return pool, nil
 }
 
+// inTransaction compares two transaction IDs, which only differ if each statement
+// has its own transaction. Trying a second BEGIN would abort the open one.
+func (duckdbDialect) inTransaction(ctx context.Context, s *sqlSession) (bool, error) {
+	var ids [2]string
+	for i := range ids {
+		r, err := s.run(ctx, "SELECT txid_current()", 0)
+		if err != nil {
+			return false, err
+		}
+		ids[i] = cellText(r.Rows[0][0])
+	}
+	return ids[0] == ids[1], nil
+}
+
 // stream has DuckDB write out most values, because the driver changes some of
 // them. The driver also loads whole results, so the limit has to be in the SQL.
 func (duckdbDialect) stream(ctx context.Context, s *sqlSession, stmt string, limit int, onColumns func([]Column) error, onRow func([]any) error) (affected int64, err error) {
@@ -75,6 +89,11 @@ func (duckdbDialect) stream(ctx context.Context, s *sqlSession, stmt string, lim
 			return 0, readRows(rows, cols, duckdbValue, onColumns, onRow)
 		}
 	}
+	aborted := false
+	if commits(DuckDB, stmt) { // which reports a success either way
+		_, err := s.conn.ExecContext(ctx, "SELECT 1")
+		aborted = err != nil && strings.Contains(err.Error(), "transaction is aborted")
+	}
 	rows, err := s.conn.QueryContext(ctx, stmt)
 	if err != nil {
 		if mistake != nil && strings.Contains(err.Error(), "transaction is aborted") {
@@ -83,6 +102,9 @@ func (duckdbDialect) stream(ctx context.Context, s *sqlSession, stmt string, lim
 		return 0, err
 	}
 	defer rows.Close()
+	if aborted {
+		return 0, errRolledBack
+	}
 	cols, err := columns(rows)
 	if err != nil {
 		return 0, err

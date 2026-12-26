@@ -1,6 +1,8 @@
 package store
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -72,10 +74,11 @@ func TestSettings(t *testing.T) {
 	}
 	s := open(t, dir)
 	want := s.Settings()
-	if want.Theme != "dark" || !want.ConfirmRisky || want.FontSize != 13 || want.RowLimit != 0 {
+	if want.Theme != "dark" || !want.ConfirmRisky || want.FontSize != 13 || want.RowLimit != 1000 || want.PageSize != 1000 {
 		t.Errorf("missing fields must keep their default: %+v", want)
 	}
 	want.ConfirmRisky = false
+	want.RowLimit, want.PageSize = 0, 0 // someone who chose no limit keeps none
 	if err := s.SaveSettings(want); err != nil {
 		t.Fatal(err)
 	}
@@ -87,13 +90,65 @@ func TestSettings(t *testing.T) {
 	}
 }
 
-func TestDamagedFileIsNotOverwritten(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "tabs.json"), []byte("{oops"), 0o600); err != nil {
-		t.Fatal(err)
+func TestDamagedFilesAreMovedAside(t *testing.T) {
+	keyring.MockInit()
+	healthy := map[string]string{
+		"connections.json": `[{"id":"1","name":"prod"}]`,
+		"settings.json":    `{"theme":"dark"}`,
+		"tabs.json":        `{"active":"a","tabs":[{"id":"a","sql":"select 1"}]}`,
 	}
-	if _, err := Open(dir); err == nil {
-		t.Fatal("expected an error")
+	// The last text of each is valid JSON that fails halfway, after some of it was read.
+	for name, damaged := range map[string][]string{
+		"connections.json": {"", "\x00\x00\x00", `[{"id":"1"`, `[{"id":"1"},{"id":2}]`},
+		"settings.json":    {"", "\x00\x00\x00", `{"theme":`, `{"theme":"dark","fontSize":"x"}`},
+		"tabs.json":        {"", "\x00\x00\x00", "{oops", `{"active":"a","tabs":[{"id":"a"},{"id":2}]}`},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, name)
+		aside := func(i int) string {
+			if i == 0 {
+				return path + ".damaged"
+			}
+			return fmt.Sprintf("%s.damaged-%d", path, i+1)
+		}
+		empty := open(t, t.TempDir())
+		for i, text := range damaged {
+			for file, content := range healthy {
+				if file == name {
+					content = text
+				}
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			s := open(t, dir)
+			if s.Damaged == nil || !strings.Contains(s.Damaged.Error(), aside(i)+": ") || strings.Contains(s.Damaged.Error(), "\n") {
+				t.Errorf("%s with %q: reported %v", name, text, s.Damaged)
+			}
+			if got := len(s.Connections()) == 0; got != (name == "connections.json") {
+				t.Errorf("%s with %q: connections %+v", name, text, s.Connections())
+			}
+			if got := s.Settings() == empty.Settings(); got != (name == "settings.json") {
+				t.Errorf("%s with %q: settings %+v", name, text, s.Settings())
+			}
+			if got := reflect.DeepEqual(s.Tabs(), empty.Tabs()); got != (name == "tabs.json") {
+				t.Errorf("%s with %q: tabs %+v", name, text, s.Tabs())
+			}
+
+			s.SaveTabs(Tabs{Tabs: []Tab{{ID: "new"}}})
+			if err := errors.Join(s.SaveConnection(db.Connection{ID: "new"}, nil), s.SaveSettings(s.Settings()), s.Flush()); err != nil {
+				t.Fatal(err)
+			}
+			if s := open(t, dir); s.Damaged != nil {
+				t.Errorf("%s with %q: reported again: %v", name, text, s.Damaged)
+			}
+		}
+		for i, text := range damaged { // neither saving nor later damage replaced it
+			if data, err := os.ReadFile(aside(i)); err != nil || string(data) != text {
+				t.Errorf("%s holds %q, %v; want %q", aside(i), data, err, text)
+			}
+		}
 	}
 }
 

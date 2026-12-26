@@ -10,7 +10,6 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
-	"github.com/wailsapp/wails/v3/pkg/fluidui/syntax"
 
 	"bullsql/internal/db"
 )
@@ -57,7 +56,7 @@ type editor struct {
 func (e *editor) build(text string) fluidui.Element {
 	e.text = text
 	area := fluidui.NewTextarea(fluidui.TextareaProps{Value: text, LineNumbers: true, OnChange: e.changed}).ID(e.id).AccessibleName("SQL").
-		WithSyntax(syntax.SQL).WithFontFamily(fluidui.MonospaceFont).FontSize(float64(e.settings.FontSize)).Fluid().Grow(1).MinHeight(fluidui.Px(0))
+		WithFontFamily(fluidui.MonospaceFont).FontSize(float64(e.settings.FontSize)).Fluid().Grow(1).MinHeight(fluidui.Px(0))
 	area.Widget.OnKey = e.key
 	area.Widget.PaintFrame = func(r *fluidui.Renderer, w *fluidui.Widget, state fluidui.ControlState) bool {
 		r.Fill(w.Bounds, 0, r.Theme.Background)
@@ -75,10 +74,14 @@ func (e *editor) build(text string) fluidui.Element {
 	return e.contextMenu(e.id+"-menu", e.menu, area).Fluid().Grow(1).MinHeight(fluidui.Px(0))
 }
 
-// look follows the settings.
+// look follows the settings and the language of the database.
 func (e *editor) look() {
 	w, ok := e.ui.Lookup(e.id)
-	if !ok || e.view == nil {
+	if !ok {
+		return
+	}
+	w.Syntax = engineOf(e.engine()).language
+	if e.view == nil {
 		return
 	}
 	w.Size = float64(e.settings.FontSize)

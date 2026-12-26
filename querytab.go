@@ -1,13 +1,11 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"image/color"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -19,15 +17,12 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
-	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
 
 	"bullsql/internal/db"
 	"bullsql/internal/store"
 )
 
 const longRun = 10 * time.Second // the settings dialog mentions it
-
-var changesSchema = regexp.MustCompile(`(?i)^\s*(create|alter|drop|rename|function)\b|\.(create|drop)(Collection|View|Database)?\(`)
 
 type message struct {
 	statement string // shown when there are several messages
@@ -49,19 +44,20 @@ type queryTab struct {
 	update   func(id string, change func(*store.Tab)) // saves the tab
 	inWindow bool                                     // in a window of its own, which frees the results itself
 	editor   *editor
-	limit    int // chosen here; 0 for the one in the settings
+	limit    int // chosen here; -1 for the one in the settings
 
 	panes     []*pane
-	active    string // results go to this pane
-	renaming  string
+	strip     *tabStrip // of the panes
+	active    string    // results go to this pane
 	running   bool
-	at, of    int // the statement that runs
+	at, of    int       // the statement that runs
+	began     time.Time // when it did
 	cancelled atomic.Bool
 	gone      atomic.Bool
 }
 
 func newQueryTab(s *screen, t store.Tab, update func(string, func(*store.Tab))) *queryTab {
-	q := &queryTab{screen: s, tab: t, update: update}
+	q := &queryTab{screen: s, tab: t, update: update, limit: -1}
 	q.editor = &editor{screen: s, id: "sql-" + t.ID,
 		engine:  func() string { return q.connection(q.tab.ConnectionID).Engine },
 		schemas: func() []db.Schema { return q.known(q.tab.ConnectionID) },
@@ -73,6 +69,10 @@ func newQueryTab(s *screen, t store.Tab, update func(string, func(*store.Tab))) 
 				q.loadSchema(id) // for suggestions
 			}
 		}}
+	q.strip = &tabStrip{screen: s, id: "results-" + t.ID, tab: "pane" + t.ID, label: "Results", addLabel: "New result tab. Queries put their result in the selected tab.", add: func() {
+		q.active = q.addPane().key
+		q.post(q.refresh)
+	}}
 	q.active = q.addPane().key
 	return q
 }
@@ -96,7 +96,7 @@ func (q *queryTab) build() fluidui.Element {
 		fluidui.NewResizable(fluidui.ResizableProps{Options: split},
 			fluidui.FlexColumn(q.editor.build(q.tab.SQL)).ID("top-"+id),
 			fluidui.FlexColumn(
-				fluidui.FlexRow().ID("results-"+id).Height(fluidui.Px(36)).Fluid().NoShrink().Background(fluidui.Solid(fluidui.ColorSidebar)),
+				q.strip.build().Fluid().NoShrink().Background(fluidui.Solid(fluidui.ColorSidebar)),
 				fluidui.NewSeparator(),
 				fluidui.FlexColumn().ID("result-"+id).Fluid().Grow(1).MinHeight(fluidui.Px(0)),
 			).ID("bottom-"+id),
@@ -139,11 +139,16 @@ func runKeys(all bool) string {
 	return "Ctrl+Enter"
 }
 
+func (q *queryTab) unconnected() bool {
+	c := q.connection(q.tab.ConnectionID)
+	return c.ID != "" && !q.b.Connected(c.ID)
+}
+
 func (q *queryTab) rowLimit() int {
-	if q.settings.RowLimit == 0 {
-		return 0
+	if q.limit < 0 {
+		return q.settings.RowLimit
 	}
-	return cmp.Or(q.limit, q.settings.RowLimit)
+	return q.limit
 }
 
 func (q *queryTab) drawBar() {
@@ -151,6 +156,8 @@ func (q *queryTab) drawBar() {
 	var bar []fluidui.Element
 	if q.running {
 		bar = append(bar, fluidui.Button("Cancel").ID("cancel-"+id).Icon("square").Variant(fluidui.Outline).OnClick(q.cancel).NoShrink())
+	} else if q.unconnected() {
+		bar = append(bar, q.connectButton("connect-"+id, c))
 	} else {
 		run := fluidui.Button("Run").ID("run-" + id).Icon("play").WithTooltip(runKeys(false)).OnClick(func() { q.run(false) })
 		more := dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Default}, []menuItem{
@@ -169,26 +176,48 @@ func (q *queryTab) drawBar() {
 	}
 	bar = append(bar, mark(c, engineOf(c.Engine).icon),
 		choice("connection-"+id, c.ID, connections, func(connection string) {
-			q.change(func(t *store.Tab) { t.ConnectionID = connection })
-			q.screen.refresh()
+			q.moveTo(connection)
 		}).Placeholder("Choose a connection").AccessibleName("Connection").Disabled(q.running).Width(fluidui.Px(200)))
-	if limit := q.rowLimit(); limit > 0 {
-		var limits []option
-		for _, n := range rowLimits {
-			limits = append(limits, option{strconv.Itoa(n), humanize.Comma(int64(n)) + " rows at most"})
-		}
-		bar = append(bar, choice("limit-"+id, strconv.Itoa(limit), limits, func(n string) { q.limit, _ = strconv.Atoi(n) }).AccessibleName("Row limit").Width(fluidui.Px(170)))
+	limits := []option{{"0", "No row limit"}}
+	for _, n := range rowLimits {
+		limits = append(limits, option{strconv.Itoa(n), humanize.Comma(int64(n)) + " rows at most"})
 	}
+	bar = append(bar, choice("limit-"+id, strconv.Itoa(q.rowLimit()), limits, func(n string) { q.limit, _ = strconv.Atoi(n) }).AccessibleName("Row limit").Width(fluidui.Px(190)))
 	if q.running {
-		text := "Running"
-		if q.of > 1 {
-			text = fmt.Sprintf("Running %d of %d", q.at, q.of)
-		}
-		bar = append(bar, fluidui.NewSpinner(), fluidui.Text(text).Muted().ID("progress-"+id))
+		bar = append(bar, fluidui.NewSpinner(), fluidui.Text(q.progress()).Muted().ID("progress-"+id))
 	} else if hint := engineOf(c.Engine).queryHint; hint != "" {
 		bar = append(bar, muted(hint).Truncate().Grow(1).MinWidth(fluidui.Px(0)))
 	}
 	q.fill("bar-"+id, fluidui.FlexRow(bar...).Gap(8).Padding(0, 8).Align(fluidui.AlignCenter).Fluid().Grow(1))
+}
+
+// progress says which statement runs, and for how long once that is a second.
+func (q *queryTab) progress() string {
+	text := "Running"
+	if q.of > 1 {
+		text = fmt.Sprintf("Running %d of %d", q.at, q.of)
+	}
+	if took := time.Since(q.began).Truncate(time.Second); took > 0 {
+		text += " · " + took.String()
+	}
+	return text
+}
+
+// moveTo changes the connection, which ends the session on the old one.
+func (q *queryTab) moveTo(connection string) {
+	mine := func(tabID, connectionID string) bool { return tabID == q.tab.ID && connectionID != connection }
+	change := func() {
+		q.change(func(t *store.Tab) { t.ConnectionID = connection })
+		q.screen.refresh()
+	}
+	q.ending("Change the connection of this query?", "Change connection", nil, mine, func() {
+		if !q.b.HasSessions(mine) {
+			change()
+			return
+		}
+		q.work(func() error { q.b.CloseSession(q.tab.ID); return nil }, change)
+	})
+	q.screen.refresh() // the dropdown shows the old one until then
 }
 
 // recolored is the theme with another colour for buttons.
@@ -230,74 +259,53 @@ func (q *queryTab) release(p *pane) {
 }
 
 func (q *queryTab) closePane(p *pane) {
-	q.release(p)
 	at := slices.Index(q.panes, p)
-	if at < 0 || len(q.panes) == 1 {
+	if q.running || at < 0 || len(q.panes) == 1 {
 		return
 	}
-	q.panes = slices.Delete(q.panes, at, at+1)
-	if q.active == p.key {
-		q.active = q.panes[min(at, len(q.panes)-1)].key
-	}
+	q.release(p)
+	q.panes, q.active = closeAt(q.panes, at, q.active, func(p *pane) string { return p.key })
 	q.post(q.refresh)
 }
 
 func (q *queryTab) drawPanes() {
-	id := q.tab.ID
-	rename := "rename-pane-" + id
-	if _, ok := q.ui.Lookup(rename); ok && q.renaming != "" {
-		return // drawing it again would lose what was typed
-	}
-	var tabs []fluidui.Element
+	var tabs []stripTab
 	for _, p := range q.panes {
-		selected := p.key == q.active
-		width := min(max(float64(len([]rune(p.label)))*7.5+24, 60), 224)
-		if q.renaming == p.key {
-			tabs = append(tabs, q.renameInput(rename, p.label, func(label string) {
-				q.renaming = ""
-				if label != p.label {
-					p.label, p.openedBy = label, "" // a pane someone named is there to stay
-				}
-				q.post(q.refresh)
-			}).Width(fluidui.Px(width+40)))
-			continue
-		}
 		tip := "Double-click to rename"
 		if p.grid != nil {
 			tip = p.grid.result.Statement + "\n\n" + tip
 		}
-		closePane := func() {
-			if !q.running {
-				q.closePane(p)
-			}
-		}
-		tabs = append(tabs, q.tabButton("pane"+id+"-"+p.key, p.label, tip, selected, func(r *fluidui.Renderer, b fluidui.Rect) {
-			ink, weight := r.Theme.MutedForeground, 400
-			if selected {
-				ink, weight = r.Theme.Foreground, 500
-				r.Fill(fluidui.Rect{X: b.X, Y: b.Y + b.H - 2, W: b.W, H: 2}, 0, ink)
-			}
-			drawText(r, fluidui.Rect{X: b.X + 10, Y: b.Y, W: b.W - 12, H: b.H}, p.label, 13, weight, ink)
-		}, func() {
-			q.active = p.key
-			q.post(q.refresh)
-		}, func() {
-			q.renaming = p.key
-			q.post(q.refresh)
-		}, closePane).Width(fluidui.Px(width)).NoShrink())
-		if len(q.panes) > 1 {
-			tabs = append(tabs, iconButton("close-pane-"+p.key, "Close "+p.label, lucide.X, closePane).Disabled(q.running))
-		}
+		tabs = append(tabs, stripTab{key: p.key, label: p.label, tip: tip,
+			choose: func() {
+				q.active = p.key
+				q.post(q.refresh)
+			},
+			close: func() { q.closePane(p) },
+			rename: func(label string) {
+				p.label, p.openedBy = label, "" // a pane someone named is there to stay
+				q.post(q.refresh)
+			},
+			paint: func(r *fluidui.Renderer, b fluidui.Rect) {
+				ink, weight := r.Theme.MutedForeground, 400
+				if p.key == q.active {
+					ink, weight = r.Theme.Foreground, 500
+					r.Fill(fluidui.Rect{X: b.X, Y: b.Y + b.H - 2, W: b.W, H: 2}, 0, ink)
+				}
+				drawText(r, fluidui.Rect{X: b.X + 10, Y: b.Y, W: b.W - 12, H: b.H}, p.label, 13, weight, ink)
+			},
+			row: func(name, closeButton fluidui.Element, renaming bool) []fluidui.Element {
+				width := min(max(float64(len([]rune(p.label)))*7.5+24, 60), 224)
+				if renaming {
+					return []fluidui.Element{name.Width(fluidui.Px(width + 40))}
+				}
+				name = name.Width(fluidui.Px(width)).NoShrink()
+				if len(q.panes) == 1 {
+					return []fluidui.Element{name}
+				}
+				return []fluidui.Element{name, closeButton.Disabled(q.running)}
+			}})
 	}
-	tabs = append(tabs, iconButton("add-pane-"+id, "New result tab. Queries put their result in the selected tab.", lucide.Plus, func() {
-		q.active = q.addPane().key
-		q.post(q.refresh)
-	}))
-	q.fill("results-"+id, fluidui.NewScrollArea(fluidui.ScrollAreaProps{}, fluidui.FlexRow(tabs...).Height(fluidui.Percent(100)).Align(fluidui.AlignCenter).NoShrink()).
-		ID("panes-"+id).WithFlex(fluidui.FlexStyle{Direction: fluidui.Row, Width: fluidui.Percent(100), Grow: 1}))
-	if q.renaming != "" {
-		q.focusRename(rename)
-	}
+	q.strip.set(q.active, tabs)
 }
 
 func (q *queryTab) drawResult() {
@@ -306,7 +314,7 @@ func (q *queryTab) drawResult() {
 	switch {
 	case p.grid != nil:
 		content = append(content, p.grid.build())
-	case !q.running && len(p.messages) == 0:
+	case !q.running && len(p.messages) == 0 && !q.unconnected():
 		content = append(content, fluidui.FlexColumn(fluidui.Text("Press "+runKeys(false)+" to run the query under the cursor.").Muted()).Center().Fluid().Grow(1))
 	}
 	if len(p.messages) > 0 {
@@ -362,6 +370,9 @@ func (q *queryTab) run(all bool) {
 		q.fail(errors.New("Choose a connection for this query first."))
 		return
 	}
+	if !q.needs(c) {
+		return
+	}
 	from, to := q.editor.selection()
 	statements := q.b.Statements(c.Engine, q.editor.text, from, to, all)
 	if len(statements) == 0 {
@@ -405,11 +416,26 @@ func (q *queryTab) execute(c db.Connection, statements []db.Statement) {
 	q.release(target)
 	target.messages, target.openedBy = nil, ""
 	q.running = true
-	q.at, q.of = 1, len(statements)
+	q.at, q.of, q.began = 1, len(statements), time.Now()
 	q.cancelled.Store(false)
 	limit, started := q.rowLimit(), time.Now()
 	q.refresh()
+	showProgress := func() { q.setText("progress-"+q.tab.ID, q.progress()) }
+	done := make(chan struct{})
 	go func() {
+		tick := time.NewTicker(200 * time.Millisecond) // once a second would skip some when it is a little late
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				q.post(showProgress)
+			case <-done:
+				return
+			}
+		}
+	}()
+	go func() {
+		defer close(done)
 		grids := 0
 		for i, s := range statements {
 			if q.gone.Load() {
@@ -420,8 +446,8 @@ func (q *queryTab) execute(c db.Connection, statements []db.Statement) {
 				break
 			}
 			q.post(func() {
-				q.at = i + 1
-				q.setText("progress-"+q.tab.ID, fmt.Sprintf("Running %d of %d", q.at, q.of))
+				q.at, q.began = i+1, time.Now()
+				showProgress()
 			})
 			result, err := q.b.Run(context.Background(), q.tab.ID, c.ID, s.Text, limit)
 			if err != nil {
@@ -477,7 +503,7 @@ func (q *queryTab) finished(c db.Connection, statements []db.Statement, target *
 		return
 	}
 	q.refresh()
-	if q.schemas[c.ID] == nil || slices.ContainsFunc(statements, func(s db.Statement) bool { return changesSchema.MatchString(s.Text) }) {
+	if q.schemas[c.ID] == nil || slices.ContainsFunc(statements, func(s db.Statement) bool { return s.ChangesSchema }) {
 		q.loadSchema(c.ID)
 	}
 	if !q.cancelled.Load() && time.Since(started) >= longRun && len(target.messages) > 0 {
@@ -516,6 +542,19 @@ func (s *screen) openResultWindow(id, title string) {
 		if err != nil {
 			return err
 		}
+		var sure atomic.Bool // that nothing is lost, or that the user agreed
+		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if sure.Load() {
+				return
+			}
+			e.Cancel()
+			w.post(func() {
+				w.ending("Close this window?", "Close window", nil, func(tab, _ string) bool { return tab == tabID }, func() {
+					sure.Store(true)
+					go window.Close()
+				})
+			})
+		})
 		window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
 			q.gone.Store(true)
 			s.b.CloseTab(tabID)

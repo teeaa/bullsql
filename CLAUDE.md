@@ -31,7 +31,7 @@ task test -- -run TestSplit
 ## Layout
 
 - `main.go`: the main window and the menus. `backend.go`: `Backend`, which the interface calls for everything about data.
-- The interface: `screen.go` holds what every window has (state, threads, dialogs, small widgets), `app.go` the main window and its tabs, then `sidebar.go`, `querytab.go`, `tabletab.go`, `designer.go` (table designer), `grid.go` (results and the row editor), `editor.go`, `menu.go` and `dialogs.go`.
+- The interface: `screen.go` holds what every window has (state, threads, dialogs, small widgets), `app.go` the main window and its tabs, `tabstrip.go` the rows of tabs (scrolling, renaming, closing) for both queries and results, then `sidebar.go`, `querytab.go`, `tabletab.go`, `designer.go` (table designer), `grid.go` (results and the row editor), `editor.go`, `menu.go` and `dialogs.go`.
 - `engines.go` describes the database types, `suggest.go` is autocompletion, `text.go` has small helpers, `theme.json` has the colours.
 - `internal/db`: everything about databases. `Conn` and `Session` in `db.go` are the interfaces, and `engines` there lists the database types. `sql.go` holds what the SQL engines share, and `dialect` in `dialect.go` what each one supplies, in `postgres.go`, `mysql.go`, `sqlserver.go`, `sqlite.go` and `duckdb.go`. `dynamo.go` is DynamoDB, `redis.go` is Redis, and `mongo.go` is MongoDB, whose statements `mongo_parse.go` reads. `split.go` splits scripts and finds risky statements, `edit.go` changes rows, `format.go` formats SQL, `tabledef.go` and `ddl.go` read and change tables, `functions.go` lists functions and shows definitions, `transfer.go` and `dump.go` import and export.
 - `internal/store`: connections, tabs and settings as JSON files; passwords in the system keychain.
@@ -40,8 +40,9 @@ task test -- -run TestSplit
 
 - Shared code never checks which engine it has. Differences go into `dialect` or `syntax` in `internal/db`, and `engineInfo` in `engines.go`. See `docs/adding-a-database.md`.
 - Passwords never go into `db.Connection` or the JSON files, only into the keychain.
-- Rows become text through `View`, so numbers keep their exact digits. A nil `*string` is SQL NULL and `""` is empty text. Keep the two apart.
-- A tab has one `Session`, which holds its open transaction. Results belong to a tab and are freed with it.
+- Rows become text through `ResultView.Text`, one at a time as they are drawn, so numbers keep their exact digits. A nil `*string` is SQL NULL and `""` is empty text. Keep the two apart.
+- Only `Backend.Connect` opens a connection, and only when the user asks. Everything else fails without one.
+- A query tab has one `Session`, which holds its open transaction. A table tab has one only while it loads. Results belong to a tab and are freed with it. Ask through `ending` before anything that closes sessions.
 - Widgets belong to the UI thread. Do slow work in a goroutine and come back with `post`. Menus and other callbacks have to post as well. Pass the errors of `UI` methods to `must`.
 - Nothing destructive runs unseen: risky statements ask first, and the table designer shows its SQL and runs exactly that.
 - Exports write to a temporary file and rename it. Imports run in one transaction, except on MySQL, which cannot undo table changes.

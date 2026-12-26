@@ -24,7 +24,7 @@ func newFile(t *testing.T) string {
 	return file
 }
 
-// newTestBackend returns a backend with one saved connection, to an empty SQLite database.
+// newTestBackend returns a backend with one open connection, to an empty SQLite database.
 func newTestBackend(t *testing.T) (*Backend, db.Connection) {
 	t.Helper()
 	keyring.MockInit()
@@ -32,13 +32,22 @@ func newTestBackend(t *testing.T) (*Backend, db.Connection) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = s.Flush() }) // or the tabs may be written while the folder is being removed
 	b := newBackend(s)
 	c, err := b.SaveConnection(db.Connection{Engine: db.SQLite, File: newFile(t)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { b.Disconnect(c.ID) })
+	connect(t, b, c)
 	return b, c
+}
+
+func connect(t *testing.T, b *Backend, c db.Connection) {
+	t.Helper()
+	if err := b.Connect(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Disconnect(c.ID) })
 }
 
 func runSQL(t *testing.T, b *Backend, tab, connection, sql string) *db.ResultView {
@@ -75,13 +84,13 @@ func TestResultsBelongToTheirTab(t *testing.T) {
 	}
 	// The session that ran the query is gone, so this needs another one.
 	name := "new"
-	if cells, err := b.UpdateRow(t.Context(), window, 0, []db.Change{{Column: 1, Value: &name}}); err != nil || *cells[1] != name {
-		t.Fatalf("%v %v", cells, err)
+	if v, err := b.UpdateRow(t.Context(), window, 0, []db.Change{{Column: 1, Value: &name}}); err != nil || *v.Text(0)[1] != name {
+		t.Fatalf("%v %v", v, err)
 	}
-	if v, err := b.Result(window); err != nil || *v.Rows[0][1] != name {
+	if v, err := b.Result(window); err != nil || *v.Text(0)[1] != name {
 		t.Errorf("the held result still has the old row: %v", err)
 	}
-	if got := *held.View("").Rows[0][1]; got != "old" {
+	if got := *held.View("").Text(0)[1]; got != "old" {
 		t.Errorf("a result that may be in use was changed: %s", got)
 	}
 
@@ -115,6 +124,10 @@ func TestConnectionLifecycle(t *testing.T) {
 	if _, err := b.SaveConnection(c, nil); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := b.Run(t.Context(), "tab", c.ID, "SELECT 1", 10); err == nil || b.Connected(c.ID) {
+		t.Error("it connected to the new address by itself")
+	}
+	connect(t, b, c)
 	if schemas, err := b.Schema(t.Context(), c.ID); err != nil || len(schemas) != 1 || len(schemas[0].Tables) != 0 {
 		t.Errorf("still on the old file: %v %+v", err, schemas)
 	}
@@ -139,7 +152,7 @@ func TestTabMovesToAnotherConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Disconnect(second.ID)
+	connect(t, b, second)
 	runSQL(t, b, "tab", first.ID, "CREATE TABLE only_here (id INT)")
 	if _, err := b.Run(t.Context(), "tab", second.ID, "SELECT * FROM only_here", 10); err == nil {
 		t.Error("the query ran on the previous connection")
@@ -269,5 +282,36 @@ func TestVersion(t *testing.T) {
 	version = "v0.0.1"
 	if got := b.Version(); got != "0.0.1" {
 		t.Errorf("with a tag: %q", got)
+	}
+}
+
+func TestSessions(t *testing.T) {
+	b, c := newTestBackend(t)
+	all := func(string, string) bool { return true }
+	runSQL(t, b, "tab", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	if _, err := b.Browse(t.Context(), "table", c.ID, db.BrowseRequest{Schema: "main", Table: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.sessions) != 1 || len(b.tasks) != 0 {
+		t.Errorf("browsing left something behind: %d sessions, %d tasks", len(b.sessions), len(b.tasks))
+	}
+	if lost := b.Unfinished(all); lost != nil {
+		t.Errorf("nothing is open, but it reports %q", lost)
+	}
+	runSQL(t, b, "tab", c.ID, "BEGIN")
+	if lost := b.Unfinished(all); len(lost) != 1 || !strings.Contains(lost[0], "open transaction") {
+		t.Errorf("got %q", lost)
+	}
+	b.Disconnect(c.ID)
+	if len(b.sessions) != 0 || b.Connected(c.ID) {
+		t.Error("disconnecting left something open")
+	}
+	_, run := b.Run(t.Context(), "tab", c.ID, "SELECT 1", 10)
+	_, browse := b.Browse(t.Context(), "table", c.ID, db.BrowseRequest{Schema: "main", Table: "t"})
+	_, schema := b.Schema(t.Context(), c.ID)
+	for _, err := range []error{run, browse, schema} {
+		if err == nil || !strings.HasPrefix(err.Error(), "Connect to “") {
+			t.Errorf("without a connection: %v", err)
+		}
 	}
 }

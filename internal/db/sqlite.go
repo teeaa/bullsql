@@ -263,6 +263,22 @@ func (sqliteDialect) dump(d *dump) {
 	d.stmt("COMMIT")
 }
 
+// begin takes the write lock first. A plain BEGIN fails later, without waiting, if
+// someone else is writing.
+func (sqliteDialect) begin() string { return "BEGIN IMMEDIATE" }
+
+// inTransaction tries a plain BEGIN, which takes no lock and is refused inside a transaction.
+func (sqliteDialect) inTransaction(ctx context.Context, s *sqlSession) (bool, error) {
+	if _, err := s.run(ctx, "BEGIN", 0); err != nil {
+		if strings.Contains(err.Error(), "within a transaction") {
+			return true, nil
+		}
+		return false, err
+	}
+	_, err := s.run(ctx, "ROLLBACK", 0)
+	return false, err
+}
+
 func (sqliteDialect) stream(ctx context.Context, s *sqlSession, stmt string, _ int, onColumns func([]Column) error, onRow func([]any) error) (affected int64, err error) {
 	rows, err := s.conn.QueryContext(ctx, stmt)
 	if err != nil {

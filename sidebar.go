@@ -31,6 +31,8 @@ type sideRow struct {
 	failed  bool
 	key     bool // a primary key
 	current bool // shown in the active tab
+	button  bool
+	status  string // of a connection
 	owner   db.Connection
 	toggle  func()
 	choose  func()
@@ -96,7 +98,7 @@ func (b *sidebar) build() fluidui.Element {
 }
 
 func (r sideRow) label() string {
-	return strings.TrimSpace(strings.Join([]string{r.text, r.detail, r.kind}, " "))
+	return strings.TrimSpace(strings.Join([]string{r.text, r.detail, r.kind, r.status}, " "))
 }
 
 // refresh works out the rows again.
@@ -142,6 +144,9 @@ func (b *sidebar) refresh() {
 		if b.byColumn {
 			text += " or columns"
 		}
+		if slices.ContainsFunc(b.connections, func(c db.Connection) bool { return !b.b.Connected(c.ID) }) {
+			text += " in the connected databases"
+		}
 		b.fill("sidebar-note", fluidui.FlexColumn(fluidui.Text(text).Muted()).Padding(12).Align(fluidui.AlignCenter))
 	default:
 		b.remove("sidebar-note-body")
@@ -177,7 +182,7 @@ func (b *sidebar) toggle(key string) {
 func (b *sidebar) filterBy(text string) {
 	b.search = text
 	if strings.TrimSpace(text) != "" {
-		// Finding a table in every connection takes the tables of every connection in view.
+		// This takes the tables of every open connection in view.
 		for _, c := range b.connections {
 			if (!c.Hidden || b.open["hidden"]) && b.schemas[c.ID] == nil {
 				b.loadSchema(c.ID)
@@ -207,7 +212,7 @@ func (b *sidebar) matchingColumns(t db.Table, filter string) []db.ColumnInfo {
 }
 
 // listed sorts and filters the connections. While filtering, one stays only if something in it matches, or if that is
-// not known yet.
+// not known yet. Closed ones go, as they cannot be searched.
 func (b *sidebar) listed(filter string) []listedConnection {
 	ordered := slices.Clone(b.connections)
 	switch b.settings.ConnectionSort {
@@ -219,6 +224,9 @@ func (b *sidebar) listed(filter string) []listedConnection {
 	var out []listedConnection
 	for _, c := range ordered {
 		schemas := b.known(c.ID)
+		if filter != "" && schemas == nil && slices.Contains([]string{"Not connected", "Connection failed"}, b.status(c.ID)) {
+			continue
+		}
 		if filter == "" || schemas == nil {
 			out = append(out, listedConnection{c, schemas})
 			continue
@@ -242,7 +250,7 @@ func (b *sidebar) listed(filter string) []listedConnection {
 
 func (b *sidebar) connectionRows(c db.Connection, found []db.Schema, filter string, depth int, siblings []db.Connection) {
 	open := b.open[c.ID] || filter != "" && b.schemas[c.ID] != nil
-	row := sideRow{depth: depth, text: c.Name, icon: engineOf(c.Engine).icon, branch: true, open: open, strong: true, owner: c,
+	row := sideRow{depth: depth, text: c.Name, icon: engineOf(c.Engine).icon, branch: true, open: open, strong: true, owner: c, status: b.status(c.ID),
 		toggle: func() { b.toggleConnection(c) }}
 	row.choose = row.toggle
 	row.menu = func() []menuItem { return b.connectionMenu(c, siblings) }
@@ -259,16 +267,39 @@ func (b *sidebar) connectionRows(c db.Connection, found []db.Schema, filter stri
 	}
 	note := func(depth int, text string) { b.rows = append(b.rows, sideRow{depth: depth, text: text, muted: true}) }
 	depth++
-	if state := b.schemas[c.ID]; state != nil && state.err != "" {
-		retry := func() { b.loadSchema(c.ID) }
+	button := func(text string, icon lucide.Icon, do func()) {
+		b.rows = append(b.rows, sideRow{depth: depth, text: text, icon: icon, button: true, choose: do})
+	}
+	connected := b.b.Connected(c.ID)
+	if connected && b.schemas[c.ID] == nil { // another window connected
+		b.loadSchema(c.ID)
+	}
+	state := b.schemas[c.ID]
+	if connected && b.open[c.ID] {
+		button("Disconnect", lucide.Unplug, func() { b.disconnect(c) })
+	} else if !connected && (state == nil || !state.loading) {
+		button("Connect", lucide.Plug, func() { b.connect(c.ID) })
+	}
+	if state != nil && state.err != "" {
+		retry := func() { b.connect(c.ID) }
 		for _, line := range wrapWords(state.err, b.lineLength()) {
 			b.rows = append(b.rows, sideRow{depth: depth, text: line, failed: true, choose: retry})
 		}
-		b.rows = append(b.rows, sideRow{depth: depth, text: "Try again", icon: lucide.RefreshCw, choose: retry})
+		if connected {
+			b.rows = append(b.rows, sideRow{depth: depth, text: "Try again", icon: lucide.RefreshCw, choose: retry})
+		}
+		return
+	}
+	if !connected && (state == nil || !state.loading) {
 		return
 	}
 	if found == nil {
-		note(depth, "Connecting…")
+		if connected {
+			note(depth, "Loading the tables…")
+		} else {
+			note(depth, "Connecting…")
+		}
+		b.rows = append(b.rows, sideRow{depth: depth, text: "Cancel", icon: lucide.X, choose: func() { b.cancelSchema(c.ID) }})
 		return
 	}
 	if engineOf(c.Engine).schemas == "none" {
@@ -411,6 +442,10 @@ func (b *sidebar) paint(r *fluidui.Renderer, i int, bounds fluidui.Rect, state f
 		b.paintTall(r, i, bounds, state.Focused)
 		return
 	}
+	if row.button {
+		b.paintButton(r, row, bounds, state.Hovered)
+		return
+	}
 	if row.current || state.Hovered && row.choose != nil {
 		r.Fill(bounds, 4, r.Theme.SidebarAccent)
 	}
@@ -433,6 +468,10 @@ func (b *sidebar) paint(r *fluidui.Renderer, i int, bounds fluidui.Rect, state f
 		}
 		drawMark(r, box, row.icon, row.owner, iconInk)
 		x += 22
+	}
+	if row.strong {
+		drawStatus(r, x, bounds.Y+bounds.H/2, row.status)
+		x += 14
 	}
 	right := bounds.X + bounds.W - 6
 	if state.Hovered && row.menu != nil {
@@ -468,6 +507,22 @@ func (b *sidebar) paint(r *fluidui.Renderer, i int, bounds fluidui.Rect, state f
 	if row.detail != "" && space.W-used > 20 {
 		drawText(r, fluidui.Rect{X: space.X + used, Y: bounds.Y, W: space.W - used, H: bounds.H}, row.detail, 12, 400, r.Theme.MutedForeground)
 	}
+}
+
+// paintButton draws a button as wide as its row, because a press anywhere in the row counts.
+func (b *sidebar) paintButton(r *fluidui.Renderer, row sideRow, bounds fluidui.Rect, hovered bool) {
+	left := float64(row.depth * sideIndent)
+	box := fluidui.Rect{X: bounds.X + left, Y: bounds.Y + 1, W: bounds.W - left - 6, H: bounds.H - 2}
+	fill, ink := r.Theme.Background, r.Theme.Foreground
+	if hovered {
+		fill = r.Theme.SidebarAccent
+	}
+	r.Fill(box, 4, fill)
+	r.Border(box, 4, 1, r.Theme.Border)
+	w, _ := r.Measure(row.text, 12, 500)
+	x := box.X + max(4, (box.W-w-20)/2)
+	_ = r.DrawIcon(fluidui.Rect{X: x, Y: box.Y + (box.H-14)/2, W: 14, H: 14}, row.icon, fluidui.IconOptions{Color: ink})
+	drawText(r, fluidui.Rect{X: x + 20, Y: box.Y, W: max(0, box.X+box.W-x-20), H: box.H}, row.text, 12, 500, ink)
 }
 
 // paintTall draws a connection on two lines. Both of its rows draw all of it, and the list cuts off the other half.
@@ -519,7 +574,8 @@ func (b *sidebar) paintTall(r *fluidui.Renderer, i int, bounds fluidui.Rect, foc
 		right = badge.X - 6
 	}
 	drawText(r, fluidui.Rect{X: x, Y: bounds.Y + 5, W: max(0, right-x), H: line - 4}, row.text, 14, 500, r.Theme.SidebarForeground)
-	drawText(r, fluidui.Rect{X: x, Y: bounds.Y + line, W: max(0, right-x), H: line - 6}, row.detail, 12, 400, quiet)
+	drawStatus(r, x, bounds.Y+line+(line-6)/2, row.status)
+	drawText(r, fluidui.Rect{X: x + 14, Y: bounds.Y + line, W: max(0, right-x-14), H: line - 6}, row.detail, 12, 400, quiet)
 }
 
 func (b *sidebar) press(i int, x, y float64) bool {
@@ -595,15 +651,15 @@ func tableQuery(c db.Connection, schema, table string) string {
 	if e.query != nil {
 		return e.query(schema, table)
 	}
-	name := quoteName(c.Engine, table)
+	name := db.QuoteName(c.Engine, table)
 	if e.schemas != "none" {
-		name = quoteName(c.Engine, schema) + "." + name
+		name = db.QuoteName(c.Engine, schema) + "." + name
 	}
 	return "SELECT * FROM " + name + ";"
 }
 
 func (b *sidebar) connectionMenu(c db.Connection, siblings []db.Connection) []menuItem {
-	e := engineOf(c.Engine)
+	e, closed := engineOf(c.Engine), !b.b.Connected(c.ID)
 	look := []menuItem{{label: "None", kind: fluidui.MenuRadio, checked: c.Color == "", do: func() { b.change(c, func(c *db.Connection) { c.Color = "" }) }}}
 	for _, name := range colorNames {
 		look = append(look, menuItem{label: strings.ToUpper(name[:1]) + name[1:], kind: fluidui.MenuRadio, checked: c.Color == name, icons: swatch(name),
@@ -613,12 +669,12 @@ func (b *sidebar) connectionMenu(c db.Connection, siblings []db.Connection) []me
 		do: func() { b.change(c, func(c *db.Connection) { c.Emphasize = !c.Emphasize }) }})
 	items := []menuItem{{label: "Colour", children: look}, {}, {label: "New query", do: func() { b.openQuery(c.ID, "") }}}
 	if e.designer != nil {
-		items = append(items, menuItem{label: "New table", do: func() { b.openTable(c.ID, b.schemaForNew(c), "") }})
+		items = append(items, menuItem{label: "New table", disabled: closed, do: func() { b.openTable(c.ID, b.schemaForNew(c), "") }})
 	}
 	if !e.noTransfer {
 		items = append(items, menuItem{},
-			menuItem{label: "Export…", do: func() { b.transferDialog(transferTarget{c: c}, true) }},
-			menuItem{label: "Import…", do: func() { b.transferDialog(transferTarget{c: c}, false) }})
+			menuItem{label: "Export…", disabled: closed, do: func() { b.transferDialog(transferTarget{c: c}, true) }},
+			menuItem{label: "Import…", disabled: closed, do: func() { b.transferDialog(transferTarget{c: c}, false) }})
 	}
 	if b.settings.ConnectionSort == "user" {
 		i := slices.IndexFunc(siblings, func(o db.Connection) bool { return o.ID == c.ID })
@@ -630,11 +686,16 @@ func (b *sidebar) connectionMenu(c db.Connection, siblings []db.Connection) []me
 	if c.Hidden {
 		hide = "Unhide connection"
 	}
-	return append(items, menuItem{},
-		menuItem{label: "Refresh", do: func() { b.loadSchema(c.ID) }},
-		menuItem{label: "Disconnect", disabled: b.schemas[c.ID] == nil, do: func() {
-			b.work(func() error { b.b.Disconnect(c.ID); return nil }, func() { b.disconnected(c.ID) })
-		}},
+	power := menuItem{label: "Disconnect", do: func() { b.disconnect(c) }}
+	if closed {
+		power = menuItem{label: "Connect", do: func() { b.connect(c.ID) }}
+	}
+	reload := menuItem{label: "Refresh", disabled: closed, do: func() { b.loadSchema(c.ID) }}
+	if state := b.schemas[c.ID]; state != nil && state.loading {
+		power.disabled = closed
+		reload = menuItem{label: "Cancel loading", do: func() { b.cancelSchema(c.ID) }}
+	}
+	return append(items, menuItem{}, power, reload,
 		menuItem{label: "Edit connection…", do: func() { b.editConnection(c) }},
 		menuItem{label: "Clone connection", do: func() { b.clone(c) }},
 		menuItem{label: hide, do: func() { b.change(c, func(c *db.Connection) { c.Hidden = !c.Hidden }) }},
@@ -692,18 +753,28 @@ func (b *sidebar) move(id, target string, after bool) {
 	b.work(func() error { return b.b.OrderConnections(ids) }, b.reloadConnections)
 }
 
-func (b *sidebar) disconnected(id string) {
-	delete(b.open, id)
-	b.forgetSchema(id)
+func (b *sidebar) disconnect(c db.Connection) {
+	b.ending(fmt.Sprintf("Disconnect from “%s”?", c.Name), "Disconnect", nil, usesConnection(c.ID), func() {
+		b.stopSchema(c.ID)
+		b.work(func() error { b.b.Disconnect(c.ID); return nil }, func() { b.forgetSchema(c.ID) })
+	})
+}
+
+func usesConnection(id string) func(tabID, connectionID string) bool {
+	return func(_, connectionID string) bool { return connectionID == id }
 }
 
 func (b *sidebar) deleteConnection(c db.Connection) {
-	b.confirm(fmt.Sprintf("Delete the connection “%s”?", c.Name),
-		"This removes the saved connection and its password. The database itself is not touched, and open queries stay in their tabs.",
-		"Delete connection", func() {
-			b.work(func() error { return b.b.DeleteConnection(c.ID) }, func() {
-				b.disconnected(c.ID)
-				b.reloadConnections()
-			})
-		})
+	b.losing(usesConnection(c.ID), func(lost []string) {
+		b.confirm(fmt.Sprintf("Delete the connection “%s”?", c.Name),
+			"This removes the saved connection and its password. The database itself is not touched, and open queries stay in their tabs.",
+			"Delete connection", func() {
+				b.stopSchema(c.ID)
+				b.work(func() error { return b.b.DeleteConnection(c.ID) }, func() {
+					delete(b.open, c.ID)
+					b.forgetSchema(c.ID)
+					b.reloadConnections()
+				})
+			}, lossList(lost)...)
+	})
 }

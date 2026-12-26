@@ -67,6 +67,7 @@ type grid struct {
 	id       string
 	title    string // names the CSV file and the new window
 	result   *db.ResultView
+	texts    map[int][]*string // the rows drawn last
 	firstRow int
 	sort     string
 	desc     bool
@@ -100,17 +101,30 @@ func newGrid(s *screen, id, title string, result *db.ResultView) *grid {
 	return g
 }
 
+// text returns a row as text. It keeps the rows on screen, as they are drawn many times.
+func (g *grid) text(row int) []*string {
+	cells, ok := g.texts[row]
+	if !ok {
+		if g.texts == nil || len(g.texts) >= 500 {
+			g.texts = map[int][]*string{}
+		}
+		cells = g.result.Text(row)
+		g.texts[row] = cells
+	}
+	return cells
+}
+
 // measure guesses the widths of the columns from the first rows, and finds the columns that only hold numbers.
 func (g *grid) measure() {
-	sample := g.result.Rows[:min(len(g.result.Rows), 100)]
+	sample := min(len(g.result.Rows), 100)
 	for i, c := range g.result.Columns {
 		extra := 2
 		if g.onSort != nil {
 			extra = 5
 		}
 		longest, values, numbers := max(len([]rune(c.Name))+extra, 4), 0, true
-		for _, row := range sample {
-			if v := row[i]; v != nil {
+		for row := range sample {
+			if v := g.text(row)[i]; v != nil {
 				values++
 				longest = max(longest, len([]rune(*v)))
 				numbers = numbers && numeric.MatchString(*v)
@@ -327,7 +341,7 @@ func (g *grid) Paint(r *fluidui.Renderer, c fluidui.CustomPaintContext) {
 					}
 					r.Fill(fluidui.Rect{X: x, Y: cells.Y, W: 1, H: top(last) - cells.Y}, 0, faint)
 					for row := first; row < last; row++ {
-						text, ink, value := "NULL", t.MutedForeground, g.result.Rows[row][i]
+						text, ink, value := "NULL", t.MutedForeground, g.text(row)[i]
 						if value != nil {
 							text, ink = *value, t.Foreground
 						}
@@ -565,7 +579,7 @@ func (g *grid) announce() {
 }
 
 func (g *grid) cell(row, column int) (text string, null bool) {
-	if v := g.result.Rows[row][column]; v != nil {
+	if v := g.text(row)[column]; v != nil {
 		return *v, false
 	}
 	return "NULL", true
@@ -645,18 +659,15 @@ func (g *grid) modify(row int) {
 		fields, err = g.b.EditRow(context.Background(), g.result.ID, row)
 		return err
 	}, func() {
-		g.editRow(g.result.ID, row, fields, func(cells []*string) {
-			next := *g.result
-			next.Rows = slices.Clone(next.Rows)
-			next.Rows[row] = cells
-			g.result = &next
-			g.say("Committed the change")
+		g.editRow(g.result.ID, row, fields, func(result *db.ResultView) {
+			g.result, g.texts = result, nil
+			g.say("Saved the change")
 		}, g.focus)
 	})
 }
 
 // editRow edits one row. Nothing reaches the database before the commit button is pressed.
-func (s *screen) editRow(resultID string, row int, fields []db.Field, onSaved func([]*string), onClose func()) {
+func (s *screen) editRow(resultID string, row int, fields []db.Field, onSaved func(*db.ResultView), onClose func()) {
 	edits := map[int]*string{} // only what differs from the database
 	busy, problem := false, ""
 	focus := ""
@@ -717,7 +728,7 @@ func (s *screen) editRow(resultID string, row int, fields []db.Field, onSaved fu
 			busy, problem = true, ""
 			redraw()
 			go func() {
-				cells, err := s.b.UpdateRow(context.Background(), resultID, row, changes)
+				result, err := s.b.UpdateRow(context.Background(), resultID, row, changes)
 				s.post(func() {
 					busy = false
 					if err != nil {
@@ -726,7 +737,7 @@ func (s *screen) editRow(resultID string, row int, fields []db.Field, onSaved fu
 						return
 					}
 					closeDialog()
-					onSaved(cells)
+					onSaved(result)
 				})
 			}()
 		}

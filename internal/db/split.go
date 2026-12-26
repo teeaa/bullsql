@@ -18,6 +18,8 @@ type Statement struct {
 	Start int    `json:"start"` // first character that is not a comment
 	To    int    `json:"to"`    // after the terminator
 	Risk  string `json:"risk"`  // why it may lose data, or empty; only set by Pick
+	// ChangesSchema is whether the sidebar may be out of date after it ran; only set by Pick.
+	ChangesSchema bool `json:"changesSchema"`
 }
 
 // body is the text without leading comments.
@@ -41,6 +43,8 @@ type syntax struct {
 	lowersNames bool           // names without quotes become lower case, and names compare exactly
 	// risk replaces the rules of SQL in Risk, for engines without it.
 	risk func(stmt string) string
+	// changesSchema does the same for changesSchema.
+	changesSchema func(stmt string) bool
 
 	// The rest is for splitting scripts.
 	lines          bool // each line is a statement, or a comment if it starts with --
@@ -52,6 +56,7 @@ type syntax struct {
 	nestedComments bool // /* /* */ */
 	mysqlComments  bool // # starts one, -- only before a space, and the server runs /*! */
 	delimiters     bool // the DELIMITER command
+	doBlocks       bool // DO $$text$$ runs the text
 	psqlCommands   bool // a line that starts with a backslash
 	javascript     bool // comments that start with //, and /patterns/
 	// batches is for T-SQL. A line that says GO ends a statement, and one statement can
@@ -103,6 +108,7 @@ func Pick(engine, text string, from, to int, all bool) []Statement {
 	stmts := pick(engine, text, from, to, all)
 	for i := range stmts {
 		stmts[i].Risk = Risk(engine, stmts[i].Text)
+		stmts[i].ChangesSchema = changesSchema(engine, stmts[i].Text)
 	}
 	return stmts
 }

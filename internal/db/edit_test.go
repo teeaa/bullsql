@@ -1,11 +1,16 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -84,13 +89,84 @@ func TestRisk(t *testing.T) {
 		{Redis, "GET a -- drop", false},
 		{Redis, "REPLICAOF other 6379", true},
 		{Redis, "REPLICAOF NO ONE", false},
+		{Postgres, "/* a /* b */ c */ delete from t", true},
+		{Postgres, "delete from t /* a /* b */ where */", true},
+		{DuckDB, "/* a /* b */ c */ delete from t", true},
+		{SQLServer, "/* a /* b */ c */ delete from t", true},
+		{MySQL, "/* a /* b */ delete from t", true},
+		{SQLite, "delete from t /* where", true},
+		{Postgres, "delete from t returning $x$ where $x$", true},
+		{DuckDB, "delete from t returning $x$ where $x$", true},
+		{Postgres, "delete from t where a = $1 and b = $2", false},
+		{Postgres, "select $x$ $$ $x$, a$$b from t", false},
+		{MySQL, "/*! delete from t */", true},
+		{MySQL, "/*!50000 drop table t */", true},
+		{MySQL, "/*M!100100 truncate t */", true},
+		{MySQL, "/*! delete from t where id = 1 */", false},
+		{MySQL, "delete /*! quick */ from t where id = 1", false},
+		{MySQL, "delete from t /*!99999 where id = 1 */", true}, // an older server skips this WHERE
+		{MySQL, "/*!40101 set names utf8 */", false},
+		{MySQL, "update t set a = 5--3 where id = 1", false},
+		{Postgres, "/*! delete from t */ select 1", false},
+		{Postgres, "do $$ begin delete from t; end $$", true},
+		{Postgres, "do $$ begin delete from t where id = 1; end $$", false},
+		{Postgres, "do $$ begin delete from t; delete from u where id = 1; end $$", true},
+		{Postgres, "do language 'plpgsql' $x$ declare a int; begin if a = 1 then drop table t; end if; end $x$", true},
+		{Postgres, "do 'begin loop update t set a = ''b''; end loop; end'", true},
+		{Postgres, "do $$ begin for r in delete from t returning id loop update u set a = 1 where id = r.id; end loop; end $$", true},
+		{Postgres, "do $$ begin update t set a = case when b then 1 else 2 end where id = 1; end $$", false},
+		{Postgres, "do $$ begin insert into t values (1) on conflict (id) do update set a = 1; end $$", false},
+		{Postgres, "do $$ begin raise notice 'delete from t'; end $$", false},
+		{Postgres, "create function f() returns void language sql as $$ delete from t $$", false},
 		{Postgres, "", false},
 	} {
 		if got := Risk(tc.engine, tc.sql); (got != "") != tc.risky {
 			t.Errorf("%s: %q", tc.sql, got)
 		}
 	}
+	for sql, want := range map[string]string{"drop index i": "an index", "drop table t": "a table", "drop user u": "a user"} {
+		if got := Risk(Postgres, sql); got != "Permanently removes "+want+"." {
+			t.Errorf("%s: %q", sql, got)
+		}
+	}
 	if got := Pick(Postgres, "select 1; delete from t", 0, 0, true); got[0].Risk != "" || got[1].Risk == "" {
+		t.Errorf("Pick: %+v", got)
+	}
+}
+
+func TestChangesSchema(t *testing.T) {
+	for _, tc := range []struct {
+		engine, sql string
+		changes     bool
+	}{
+		{Postgres, "create table t (a int)", true},
+		{Postgres, "-- note\ncreate table t (a int)", true},
+		{Postgres, "/* a /* b */ c */ ALTER TABLE t ADD b int", true},
+		{SQLite, "/* note */ drop view v", true},
+		{MySQL, "# note\nrename table a to b", true},
+		{MySQL, "/*!50000 create table t (a int) */", true},
+		{MySQL, "show create table t", false},
+		{Postgres, "-- create table t\nselect 1", false},
+		{Postgres, "select 'create' as \"drop\"", false},
+		{Postgres, "insert into t values (1)", false},
+		{Postgres, "", false},
+		{SQLServer, "-- note\ndeclare @a int = 1\ncreate table t (a int)", true},
+		{SQLServer, "if 1 = 1 begin drop table t end", true},
+		{SQLServer, "create or alter procedure p as select 1", true},
+		{SQLServer, "select 1\nselect 2", false},
+		{MongoDB, "// note\ndb.createCollection('t')", true},
+		{MongoDB, "db.getSiblingDB('x').dropDatabase()", true},
+		{MongoDB, "db.t.drop()", true},
+		{MongoDB, "db.runCommand({create: 'v', viewOn: 't', pipeline: []})", true},
+		{MongoDB, "db.t.find({a: 'db.t.drop()'})", false},
+		{Redis, "-- note\nfunction load 'x'", true},
+		{Redis, "SET function 1", false},
+	} {
+		if got := changesSchema(tc.engine, tc.sql); got != tc.changes {
+			t.Errorf("%s: %s: got %v", tc.engine, tc.sql, got)
+		}
+	}
+	if got := Pick(Postgres, "select 1; -- note\ncreate table t (a int)", 0, 0, true); got[0].ChangesSchema || !got[1].ChangesSchema {
 		t.Errorf("Pick: %+v", got)
 	}
 }
@@ -217,6 +293,98 @@ func TestUpdateRow(t *testing.T) {
 	})
 }
 
+func TestEditsNeverOverwriteEachOther(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		runAll(t, c, "CREATE TABLE t (id INT PRIMARY KEY, n INT); INSERT INTO t VALUES (1, 0)")
+		a, b := c.Session(), c.Session()
+		defer a.Close()
+		defer b.Close()
+		n := func(s Session) string { return cellText(run(t, s, "SELECT n FROM t").Rows[0][0]) }
+
+		// b changes the row before a does, but commits while a is saving.
+		r := run(t, a, "SELECT * FROM t")
+		run(t, b, c.dialect.begin())
+		run(t, b, "UPDATE t SET n = 100")
+		saved := make(chan error, 1)
+		go func() {
+			_, err := a.UpdateRow(t.Context(), r, 0, []Change{{1, text("1")}})
+			saved <- err
+		}()
+		time.Sleep(300 * time.Millisecond)
+		run(t, b, "COMMIT")
+		// DuckDB has no locks to wait for. It refuses the second change itself.
+		refused := func(err error) bool {
+			return errors.Is(err, errStale) || c.engine == DuckDB && err != nil && strings.Contains(err.Error(), "Conflict on update")
+		}
+		if err := <-saved; !refused(err) {
+			t.Errorf("got %v", err)
+		}
+		if got := n(b); got != "100" {
+			t.Errorf("the change to 100 was overwritten with %s", got)
+		}
+
+		// The refused edit left no lock, and one that works is visible to others at once.
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		if _, err := b.UpdateRow(ctx, run(t, b, "SELECT * FROM t"), 0, []Change{{1, text("0")}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := n(a); got != "0" {
+			t.Errorf("another session sees %s", got)
+		}
+
+		// Everyone adds 1 to what they read, so each edit that was saved has to count.
+		var edits atomic.Int64
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				s := c.Session()
+				defer s.Close()
+				for range 25 {
+					r, err := s.Run(t.Context(), "SELECT * FROM t", 0)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					old, _ := strconv.Atoi(cellText(r.Rows[0][1]))
+					next := strconv.Itoa(old + 1)
+					if _, err := s.UpdateRow(t.Context(), r, 0, []Change{{1, &next}}); err == nil {
+						edits.Add(1)
+					} else if !refused(err) {
+						t.Error(err)
+					}
+				}
+			})
+		}
+		wg.Wait()
+		if got := n(a); got != strconv.FormatInt(edits.Load(), 10) || got == "0" {
+			t.Errorf("%d edits were saved, but the row counts %s", edits.Load(), got)
+		}
+	})
+}
+
+func TestEditThatTheDatabaseIgnores(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		trigger := map[string]string{
+			"sqlite": "CREATE TRIGGER keep BEFORE UPDATE ON t BEGIN SELECT RAISE(IGNORE); END",
+			"postgres": `CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
+				CREATE TRIGGER keep BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION keep()`,
+		}[name]
+		if trigger == "" {
+			t.Skip("its triggers cannot skip a row")
+		}
+		c := fresh(t, name, 1)[0]
+		runAll(t, c, "CREATE TABLE t (id INT PRIMARY KEY, n INT); INSERT INTO t VALUES (1, 0); "+trigger)
+		s := c.Session()
+		defer s.Close()
+		if _, err := s.UpdateRow(t.Context(), run(t, s, "SELECT * FROM t"), 0, []Change{{1, text("1")}}); !errors.Is(err, errIgnored) {
+			t.Errorf("got %v", err)
+		}
+		run(t, s, c.dialect.begin()) // SQLite refuses this if the edit left a transaction open
+	})
+}
+
 func TestUpdateDynamoItem(t *testing.T) {
 	if os.Getenv("BULLSQL_TEST_DB") == "" {
 		t.Skip("run with task test:db")
@@ -260,6 +428,17 @@ func TestUpdateDynamoItem(t *testing.T) {
 	for _, bad := range []Change{{0, text("b")}, {2, text("abc")}, {4, text("yes")}, {5, text("[]")}} {
 		if _, err := s.UpdateRow(t.Context(), r, 0, []Change{bad}); err == nil || errors.Is(err, errStale) {
 			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+}
+
+func TestQuoteName(t *testing.T) {
+	for _, tc := range [][3]string{
+		{Postgres, `a"b`, `"a""b"`}, {MySQL, "a`b", "`a``b`"}, {SQLServer, "a]b[", "[a]]b[]"}, {SQLite, `a"b`, `"a""b"`}, {DuckDB, `a"b`, `"a""b"`},
+		{Dynamo, `a"b`, `"a""b"`}, {"", `a"b`, `"a""b"`},
+	} {
+		if got := QuoteName(tc[0], tc[1]); got != tc[2] {
+			t.Errorf("%s: got %s, want %s", tc[0], got, tc[2])
 		}
 	}
 }
