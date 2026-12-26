@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -357,6 +358,26 @@ func TestEditingARowCommitsOnlyWhatChanged(t *testing.T) {
 	}
 	if shown := page().grid.result.Text(0); shown[1] != nil || *shown[3] != *row[2] {
 		t.Errorf("the grid still shows the old row: %v", shown)
+	}
+}
+
+func TestShowingAWholeValue(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
+	long := strings.Repeat("word ", 2000)
+	runSQL(t, b, "setup", c.ID, "INSERT INTO t VALUES (1, '"+long+"', NULL)")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	wait(t, a, "the rows", func() bool { return page.grid != nil })
+
+	for i, want := range []string{"1", long, "NULL"} {
+		page.grid.showValue(0, i)
+		settle(t, a)
+		if w, ok := a.ui.Lookup(fmt.Sprintf("dialog%d-value", i+1)); !ok || w.Text != want {
+			t.Errorf("column %d does not show its whole value", i)
+		}
 	}
 }
 
