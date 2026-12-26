@@ -174,6 +174,23 @@ func TestSessionKeepsStateAndLimits(t *testing.T) {
 	})
 }
 
+func TestPagesFollowTheOrderOfTheKey(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		if name == "duckdb" {
+			t.Skip("it never sorts by an index, so the order makes no difference")
+		}
+		c := fresh(t, name, 1)[0]
+		runAll(t, c, "CREATE TABLE t (a INT, b INT, c INT, PRIMARY KEY (c, a, b))")
+		s := c.Session().(*sqlSession)
+		defer s.Close()
+		for _, schema := range []string{schemaName(c), ""} {
+			if keys, err := s.primaryKey(t.Context(), schema, "t"); err != nil || strings.Join(keys, ",") != "c,a,b" {
+				t.Errorf("schema %q: %v %v", schema, keys, err)
+			}
+		}
+	})
+}
+
 func TestPagesNeitherRepeatNorSkipRows(t *testing.T) {
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]

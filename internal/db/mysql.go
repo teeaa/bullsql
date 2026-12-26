@@ -400,7 +400,9 @@ func (*mysqlDialect) keyQuery(c *sqlConn, schema, table string) string {
 	if schema != "" {
 		in = c.dialect.literal(schema)
 	}
-	return "SELECT column_name FROM information_schema.columns WHERE table_schema = " + in + " AND table_name = " + c.dialect.literal(table) + " AND column_key = 'PRI'"
+	where := " WHERE table_schema = " + in + " AND table_name = " + c.dialect.literal(table)
+	return "SELECT column_name FROM information_schema.columns c" + where + " AND column_key = 'PRI' ORDER BY (SELECT seq_in_index FROM information_schema.statistics s" +
+		where + " AND index_name = 'PRIMARY' AND s.column_name = c.column_name)"
 }
 
 func (*mysqlDialect) ident(name string) string {

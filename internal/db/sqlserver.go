@@ -277,7 +277,7 @@ func (mssqlDialect) definition(ctx context.Context, c *sqlConn, _, schema, name,
 func (mssqlDialect) keyQuery(c *sqlConn, schema, table string) string {
 	return `SELECT c.name FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 		JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-		WHERE i.is_primary_key = 1 AND ic.key_ordinal > 0 AND i.object_id = OBJECT_ID(` + c.dialect.literal(c.table(schema, table)) + ")"
+		WHERE i.is_primary_key = 1 AND ic.key_ordinal > 0 AND i.object_id = OBJECT_ID(` + c.dialect.literal(c.table(schema, table)) + ") ORDER BY ic.key_ordinal"
 }
 
 func (mssqlDialect) loadTable(ctx context.Context, c *sqlConn, t *TableDef) error {

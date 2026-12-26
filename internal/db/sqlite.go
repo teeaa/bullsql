@@ -350,7 +350,7 @@ func (sqliteDialect) keyQuery(c *sqlConn, schema, table string) string {
 	if schema != "" {
 		in = ", " + c.dialect.literal(schema)
 	}
-	return "SELECT name FROM pragma_table_info(" + c.dialect.literal(table) + in + ") WHERE pk > 0"
+	return "SELECT name FROM pragma_table_info(" + c.dialect.literal(table) + in + ") WHERE pk > 0 ORDER BY pk"
 }
 
 func (sqliteDialect) checkTable(t TableDef) error {

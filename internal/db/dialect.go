@@ -25,7 +25,8 @@ type dialect interface {
 	// listColumns returns schema, table, is view, column, type and is key for
 	// every column, in order. Empty schemas and tables have a row too, with "" for the rest.
 	listColumns(ctx context.Context, c *sqlConn) ([][]string, error)
-	// keyQuery selects the names of a table's primary key columns. An empty
+	// keyQuery selects the names of a table's primary key columns, in the order of the key where
+	// the database can sort by its index, or it would sort the whole table for each page. An empty
 	// schema means the table the session itself would find.
 	keyQuery(c *sqlConn, schema, table string) string
 	// definition returns the statement that creates a view or function, or "" if it cannot be read.

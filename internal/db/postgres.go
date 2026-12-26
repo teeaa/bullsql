@@ -568,7 +568,7 @@ func (postgresDialect) definition(ctx context.Context, c *sqlConn, kind, schema,
 
 func (postgresDialect) keyQuery(c *sqlConn, schema, table string) string {
 	return `SELECT a.attname FROM pg_catalog.pg_index i JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
-		WHERE i.indisprimary AND i.indrelid = ` + c.dialect.literal(c.table(schema, table)) + "::regclass"
+		WHERE i.indisprimary AND i.indrelid = ` + c.dialect.literal(c.table(schema, table)) + "::regclass ORDER BY array_position(i.indkey::int2[], a.attnum)"
 }
 
 func (postgresDialect) literal(v any) string {
