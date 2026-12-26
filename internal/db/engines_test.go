@@ -758,3 +758,17 @@ func TestInTransaction(t *testing.T) {
 		}
 	})
 }
+
+func TestAskingForATransactionNeverLeavesOne(t *testing.T) {
+	s := fresh(t, "sqlite", 1)[0].Session().(*sqlSession)
+	defer s.Close()
+	run(t, s, "CREATE TABLE t (id INT)")
+	for i := range 5000 { // the time runs out at a different moment in each round
+		ctx, cancel := context.WithTimeout(t.Context(), time.Duration(i%400)*250*time.Nanosecond)
+		s.InTransaction(ctx)
+		cancel()
+		if s.InTransaction(t.Context()) {
+			t.Fatalf("round %d left a transaction open", i)
+		}
+	}
+}

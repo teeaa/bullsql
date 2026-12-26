@@ -269,6 +269,7 @@ func (sqliteDialect) begin() string { return "BEGIN IMMEDIATE" }
 
 // inTransaction tries a plain BEGIN, which takes no lock and is refused inside a transaction.
 func (sqliteDialect) inTransaction(ctx context.Context, s *sqlSession) (bool, error) {
+	ctx = context.WithoutCancel(ctx) // or a cancel between the two, or late in the first, leaves the transaction open
 	if _, err := s.run(ctx, "BEGIN", 0); err != nil {
 		if strings.Contains(err.Error(), "within a transaction") {
 			return true, nil
