@@ -19,16 +19,13 @@ type sqlConn struct {
 	dialect  dialect
 	database string
 	db       *sql.DB
-
-	mu          sync.Mutex
-	primaryKeys map[[2]string][]string // schema and table to key columns, from the last Schema call
 }
 
 // openWith makes a dialect for each connection, so that it can remember what it learns about the server.
-func openWith(newDialect func() dialect) func(context.Context, Connection, string) (Conn, error) {
-	return func(ctx context.Context, c Connection, password string) (Conn, error) {
+func openWith(newDialect func() dialect, s syntax) engine {
+	return engine{open: func(ctx context.Context, c Connection, password string) (Conn, error) {
 		return openSQL(ctx, newDialect(), c, password)
-	}
+	}, syntax: s, quote: newDialect().ident}
 }
 
 func openSQL(ctx context.Context, d dialect, c Connection, password string) (*sqlConn, error) {
@@ -120,6 +117,11 @@ func (s *sqlSession) acquire(ctx context.Context) (notice string, err error) {
 func (s *sqlSession) Run(ctx context.Context, stmt string, limit int) (*Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.run(ctx, stmt, limit)
+}
+
+// run is Run for callers that hold s.mu.
+func (s *sqlSession) run(ctx context.Context, stmt string, limit int) (*Result, error) {
 	started := time.Now()
 	notice, err := s.acquire(ctx)
 	if err != nil {
@@ -156,20 +158,71 @@ func (s *sqlSession) Run(ctx context.Context, stmt string, limit int) (*Result, 
 	return nil, err
 }
 
+func (s *sqlSession) InTransaction(ctx context.Context) bool {
+	if !s.mu.TryLock() { // something runs, and waiting for it could take forever
+		return true
+	}
+	defer s.mu.Unlock()
+	if s.conn == nil {
+		return false
+	}
+	open, err := s.c.dialect.inTransaction(ctx, s)
+	return open || err != nil && s.conn != nil // run closes a session that the server has left
+}
+
+// atomically keeps other statements out of the session while work runs. work is
+// a transaction of its own, unless the user has one open, which then stays open.
+func (s *sqlSession) atomically(ctx context.Context, work func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.acquire(ctx); err != nil {
+		return err
+	}
+	open, err := s.c.dialect.inTransaction(ctx, s)
+	if err != nil {
+		return err
+	}
+	if open {
+		return work()
+	}
+	if _, err := s.run(ctx, s.c.dialect.begin(), 0); err != nil {
+		return err
+	}
+	err = work()
+	if err == nil {
+		_, err = s.run(ctx, "COMMIT", 0)
+	}
+	if err != nil && s.conn != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = s.run(cleanup, "ROLLBACK", 0) // fails if the error already ended the transaction
+	}
+	return err
+}
+
 func (s *sqlSession) Browse(ctx context.Context, req BrowseRequest) (*Result, error) {
 	query := "SELECT * FROM " + s.c.table(req.Schema, req.Table)
-	order := []string{req.OrderBy}
-	if req.OrderBy == "" { // pages need a stable order
-		s.c.mu.Lock()
-		order = s.c.primaryKeys[[2]string{req.Schema, req.Table}]
-		s.c.mu.Unlock()
+	var order []string
+	if req.OrderBy != "" {
+		order = append(order, req.OrderBy)
+	}
+	if req.OrderBy == "" || req.Limit > 0 { // pages need an order without ties, or they repeat and skip rows
+		keys, err := s.primaryKey(ctx, req.Schema, req.Table)
+		if err != nil {
+			return nil, err
+		}
+		order = append(order, slices.DeleteFunc(keys, func(key string) bool { return key == req.OrderBy })...)
 	}
 	orderBy := ""
 	if len(order) > 0 {
-		orderBy = " ORDER BY " + s.c.idents(order)
-		if req.Desc {
-			orderBy += " DESC"
+		direction := ""
+		if req.Desc { // for the key too, so that an index can be read backwards
+			direction = " DESC"
 		}
+		for i, name := range order {
+			order[i] = s.c.ident(name) + direction
+		}
+		orderBy = " ORDER BY " + strings.Join(order, ", ")
 	}
 	if req.Limit <= 0 {
 		return s.Run(ctx, query+orderBy, 0)
@@ -233,6 +286,15 @@ func firstWord(stmt string) string {
 	return ""
 }
 
+var errRolledBack = errors.New("The transaction was rolled back, because a statement in it failed. Nothing in it was saved. Correct that statement, then run the whole transaction again.")
+
+// commits recognises statements that save a transaction, for databases that answer
+// them with a rollback if the transaction has failed.
+func commits(engine, stmt string) bool {
+	t := tokens(engine, stmt)
+	return len(t) > 0 && t[0].is("COMMIT", "END", "PREPARE") // PREPARE TRANSACTION
+}
+
 // readsOnly recognises plain queries. A false negative is harmless.
 func readsOnly(stmt string) bool {
 	return slices.Contains([]string{"SELECT", "WITH", "VALUES", "TABLE"}, firstWord(stmt)) &&
@@ -287,7 +349,6 @@ func (c *sqlConn) Schema(ctx context.Context) ([]Schema, error) {
 		return nil, err
 	}
 	schemas := []Schema{}
-	keys := map[[2]string][]string{}
 	for _, r := range rows {
 		if len(schemas) == 0 || schemas[len(schemas)-1].Name != r[0] {
 			schemas = append(schemas, Schema{Name: r[0], Tables: []Table{}})
@@ -304,13 +365,6 @@ func (c *sqlConn) Schema(ctx context.Context) ([]Schema, error) {
 		}
 		t := &s.Tables[len(s.Tables)-1]
 		t.Columns = append(t.Columns, ColumnInfo{Name: r[3], Type: r[4], PK: truthy(r[5])})
-		if truthy(r[5]) {
-			key := [2]string{s.Name, t.Name}
-			keys[key] = append(keys[key], r[3])
-		}
 	}
-	c.mu.Lock()
-	c.primaryKeys = keys
-	c.mu.Unlock()
 	return schemas, c.addFunctions(ctx, schemas)
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
@@ -32,6 +33,7 @@ func (m *mysqlDialect) open(ctx context.Context, c Connection, password string) 
 	cfg.Net, cfg.Addr = "tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 	cfg.User, cfg.Passwd, cfg.DBName = c.User, password, c.Database
 	cfg.Timeout = connectTimeout
+	cfg.ConnectionAttributes = "program_name:" + appName
 	switch c.TLS {
 	case "prefer":
 		cfg.TLSConfig = "preferred"
@@ -53,6 +55,22 @@ func (m *mysqlDialect) open(ctx context.Context, c Connection, password string) 
 	m.mariadb = strings.Contains(version, "MariaDB")
 	return pool, nil
 }
+
+// inTransaction uses a savepoint, because MySQL has no way to ask. It forgets one
+// at once if no transaction is open.
+func (*mysqlDialect) inTransaction(ctx context.Context, s *sqlSession) (bool, error) {
+	if _, err := s.run(ctx, "SAVEPOINT bullsql_edit", 0); err != nil {
+		return false, err
+	}
+	_, err := s.run(ctx, "RELEASE SAVEPOINT bullsql_edit", 0)
+	var refused *mysql.MySQLError
+	if errors.As(err, &refused) && refused.Number == 1305 { // SAVEPOINT does not exist
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (*mysqlDialect) lockRow(table, where string) string { return table + where + " FOR UPDATE" }
 
 func (*mysqlDialect) stream(ctx context.Context, s *sqlSession, stmt string, limit int, onColumns func([]Column) error, onRow func([]any) error) (affected int64, err error) {
 	if s.id == 0 {

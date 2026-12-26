@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
+	"github.com/wailsapp/wails/v3/pkg/fluidui/syntax"
 
 	"bullsql/internal/db"
 	"bullsql/internal/store"
@@ -21,7 +25,7 @@ func openApp(t *testing.T, b *Backend) *app {
 	if err := ui.AddTree(a.root(a.content()).WithBounds(fluidui.Rect{W: 1280, H: 800})); err != nil {
 		t.Fatal(err)
 	}
-	a.start(ui, func() {})
+	a.start(ui, a.showDamaged)
 	settle(t, a)
 	return a
 }
@@ -85,7 +89,44 @@ func openedQuery(t *testing.T, a *app, c db.Connection, sql string) *queryTab {
 
 func rows(t *testing.T, b *Backend, c db.Connection, sql string) [][]*string {
 	t.Helper()
-	return runSQL(t, b, "check", c.ID, sql).Rows
+	r := runSQL(t, b, "check", c.ID, sql)
+	var out [][]*string
+	for i := range r.Rows {
+		out = append(out, r.Text(i))
+	}
+	return out
+}
+
+func TestStartingWithADamagedFile(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"connections.json": "{oops",
+		"tabs.json":        `{"active":"a","tabs":[{"id":"a","kind":"query","connectionId":"gone","title":"Kept","sql":"select 1"}]}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBackend(s)
+	a := openApp(t, b)
+	if !shows(a, "Some of your saved data is damaged") || !shows(a, "connections.json.damaged") {
+		t.Error("it does not say which file is damaged")
+	}
+	click(t, a, "dialog1-close")
+	wait(t, a, "the dialog to close", func() bool { _, ok := a.ui.Lookup("dialog1"); return !ok })
+	// The connection comes back when its file is repaired, so its tabs have to stay and remember it.
+	if got := b.Tabs(); titles(a) != "Kept" || got.Tabs[0].ConnectionID != "gone" {
+		t.Errorf("tabs: %s, saved %+v", titles(a), got)
+	}
+
+	healthy, _ := newTestBackend(t)
+	if a := openApp(t, healthy); a.dialogs != 0 {
+		t.Error("it complains without a damaged file")
+	}
 }
 
 func TestClosingATabSelectsItsNeighbourAndCanBeUndone(t *testing.T) {
@@ -116,6 +157,100 @@ func TestClosingATabSelectsItsNeighbourAndCanBeUndone(t *testing.T) {
 	}
 	if saved := b.Tabs(); !reflect.DeepEqual(saved, a.tabs) {
 		t.Errorf("saved %+v, want %+v", saved, a.tabs)
+	}
+}
+
+// press focuses a widget and presses a key there.
+func press(t *testing.T, a *app, id string, key fluidui.Key) {
+	t.Helper()
+	settle(t, a)
+	if err := a.ui.Focus(id); err != nil {
+		t.Fatal(err)
+	}
+	a.ui.KeyDown(key, false)
+	settle(t, a)
+}
+
+func TestBothTabRowsRenameAndClose(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	openedQuery(t, a, c, "")
+	openedQuery(t, a, c, "")
+	q := openedQuery(t, a, c, "")
+	click(t, a, q.strip.id+"-add")
+	click(t, a, q.strip.id+"-add")
+	results := func() string {
+		var out []string
+		for _, p := range q.panes {
+			out = append(out, p.label)
+		}
+		return strings.Join(out, ",")
+	}
+	for _, row := range []struct {
+		name     string
+		id       func(i int) string
+		labels   func() string
+		selected func() string
+	}{
+		{"Result", func(i int) string { return "pane" + q.tab.ID + "-" + q.panes[i].key }, results, func() string { return q.shown().label }},
+		{"Query", func(i int) string { return "tab-" + a.tabs.Tabs[i].ID }, func() string { return titles(a) }, func() string { return tabTitle(*a.active()) }},
+	} {
+		is := func(labels, selected string) {
+			t.Helper()
+			if row.labels() != labels || row.selected() != selected {
+				t.Fatalf("got %s with %s selected, want %s with %s", row.labels(), row.selected(), labels, selected)
+			}
+		}
+		one, two, three := row.name+" 1", row.name+" 2", row.name+" 3"
+		is(one+","+two+","+three, three)
+
+		for _, step := range []struct {
+			key      fluidui.Key
+			from, to int
+		}{{fluidui.KeyRight, 0, 1}, {fluidui.KeyRight, 2, 0}, {fluidui.KeyLeft, 0, 2}, {fluidui.KeyLeft, 2, 1}, {fluidui.KeyHome, 1, 0}, {fluidui.KeyEnd, 1, 2}} {
+			if press(t, a, row.id(step.from), step.key); a.ui.Focused() != row.id(step.to) {
+				t.Errorf("%s: key %v on tab %d went to %s", row.name, step.key, step.from, a.ui.Focused())
+			}
+		}
+		is(one+","+two+","+three, three) // the arrows open nothing
+
+		press(t, a, row.id(1), fluidui.KeyF2)
+		input := a.ui.Focused()
+		a.ui.TextInput("Mine")
+		a.refresh()
+		settle(t, a)
+		if w, ok := a.ui.Lookup(input); !ok || w.Text != "Mine" || a.ui.Focused() != input {
+			t.Fatalf("%s: a refresh lost what was typed", row.name)
+		}
+		a.ui.KeyDown(fluidui.KeyEnter, false)
+		settle(t, a)
+		is(one+",Mine,"+three, three)
+		press(t, a, row.id(0), fluidui.KeyF2)
+		a.ui.TextInput("Not this")
+		a.ui.KeyDown(fluidui.KeyEscape, false)
+		settle(t, a)
+		is(one+",Mine,"+three, three)
+
+		press(t, a, row.id(0), fluidui.KeyDelete) // another one than the selected
+		is("Mine,"+three, three)
+		click(t, a, row.id(0))
+		press(t, a, row.id(0), fluidui.KeyDelete)
+		is(three, three)
+	}
+}
+
+func TestDeleteKeepsTheOnlyResult(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "SELECT 1")
+	q.run(false)
+	wait(t, a, "the run", func() bool { return !q.running })
+	press(t, a, "pane"+q.tab.ID+"-"+q.panes[0].key, fluidui.KeyDelete)
+	if q.panes[0].grid == nil {
+		t.Fatal("the result is gone although its tab stays")
+	}
+	if _, err := b.Result(q.panes[0].grid.result.ID); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -212,11 +347,15 @@ func TestEditingARowCommitsOnlyWhatChanged(t *testing.T) {
 	click(t, a, "dialog1-commit")
 	wait(t, a, "the commit", func() bool { _, ok := a.ui.Lookup("dialog1"); return !ok })
 
+	// The tab can have a transaction open, so nothing may claim that this was committed.
+	if !shows(a, "Saved the change") || shows(a, "Committed") {
+		t.Error("it does not say that the change was saved")
+	}
 	row := rows(t, b, c, "SELECT a, b, n FROM t")[0]
 	if row[0] != nil || row[1] == nil || *row[1] != "" || !strings.Contains(*row[2], "!") {
 		t.Errorf("got %v", row)
 	}
-	if shown := page().grid.result.Rows[0]; shown[1] != nil || *shown[3] != *row[2] {
+	if shown := page().grid.result.Text(0); shown[1] != nil || *shown[3] != *row[2] {
 		t.Errorf("the grid still shows the old row: %v", shown)
 	}
 }
@@ -424,4 +563,488 @@ func TestTheSidebarOpensDefinitionsAndCalls(t *testing.T) {
 	find("Functions").toggle()
 	a.sidebar.filterBy("total")
 	find("order_total")
+}
+
+func TestACommentedCreateRefreshesTheSidebar(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	a.loadSchema(c.ID)
+	wait(t, a, "the tables", func() bool { return a.schemas[c.ID].ready })
+	q := openedQuery(t, a, c, "-- note\nCREATE TABLE later (id INT)")
+	q.run(false)
+	wait(t, a, "the new table", func() bool {
+		known := a.known(c.ID)
+		return len(known) == 1 && len(known[0].Tables) == 1 && known[0].Tables[0].Name == "later"
+	})
+}
+
+func TestImportingSQLAsksFirst(t *testing.T) {
+	b, c := newTestBackend(t)
+	c.Name = "Production"
+	if _, err := b.SaveConnection(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	runSQL(t, b, "setup", c.ID, "INSERT INTO t VALUES (1), (2)")
+	path := filepath.Join(t.TempDir(), "x.sql")
+	if err := os.WriteFile(path, []byte("DELETE FROM t WHERE id = (SELECT max(id) FROM t);"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	left := func() int { return len(rows(t, b, c, "SELECT * FROM t")) }
+	a.transferDialog(transferTarget{c: a.connection(c.ID)}, false)
+	wait(t, a, "the tables", func() bool { return a.schemas[c.ID].ready })
+	a.must(a.ui.Focus("dialog1-path"))
+	a.ui.TextInput(path)
+
+	click(t, a, "dialog1-start")
+	if !shows(a, "Import into “Production”?") {
+		t.Fatal("it did not ask, or did not name the connection")
+	}
+	click(t, a, "dialog2-cancel")
+	wait(t, a, "the question to close", func() bool { _, ok := a.ui.Lookup("dialog2"); return !ok })
+	if left() != 2 || shows(a, "The import is complete.") {
+		t.Fatal("it ran without a yes")
+	}
+
+	click(t, a, "dialog1-start")
+	click(t, a, "dialog3-yes")
+	wait(t, a, "the import", func() bool { return shows(a, "The import is complete.") })
+	if left() != 1 {
+		t.Errorf("%d rows are left", left())
+	}
+
+	a.changeSettings(func(s *store.Settings) { s.ConfirmRisky = false })
+	click(t, a, "dialog1-start")
+	wait(t, a, "the second import", func() bool { return left() == 0 })
+	if a.dialogs != 3 {
+		t.Error("it asked although the warning is off")
+	}
+}
+
+// stuckConn never finishes listing its tables by itself.
+type stuckConn struct {
+	db.Conn
+	stopped chan struct{}
+}
+
+func (c stuckConn) Schema(ctx context.Context) ([]db.Schema, error) {
+	<-ctx.Done()
+	c.stopped <- struct{}{}
+	return nil, ctx.Err()
+}
+
+func (stuckConn) Close() error { return nil }
+
+func TestLoadingTheSidebarCanBeCancelled(t *testing.T) {
+	b, c := newTestBackend(t)
+	stuck := stuckConn{stopped: make(chan struct{}, 1)}
+	b.conns[c.ID] = &connSlot{conn: stuck}
+	a := openApp(t, b)
+	stopped := func(what string) {
+		t.Helper()
+		select {
+		case <-stuck.stopped:
+		case <-time.After(5 * time.Second):
+			t.Fatal(what + " left the server reading the tables")
+		}
+		settle(t, a)
+	}
+	choose := func(text string) {
+		t.Helper()
+		settle(t, a)
+		for _, r := range a.sidebar.rows {
+			if r.text == text {
+				r.choose()
+				settle(t, a)
+				return
+			}
+		}
+		t.Fatalf("%s is not in the sidebar", text)
+	}
+	a.sidebar.toggleConnection(a.connections[0])
+	choose("Cancel")
+	stopped("Cancel")
+	if got := a.schemas[c.ID]; got.loading || got.err != "Cancelled." {
+		t.Errorf("after a cancel: %+v", got)
+	}
+
+	choose("Try again")
+	a.loadSchema(c.ID)
+	stopped("loading again")
+	a.sidebar.disconnect(a.connections[0])
+	stopped("disconnecting")
+	wait(t, a, "the connection to close", func() bool { return a.schemas[c.ID] == nil })
+	choose("Connect") // to the real database
+	wait(t, a, "the tables", func() bool { return a.schemas[c.ID].ready })
+	b.mu.Lock()
+	b.conns[c.ID].conn = stuck
+	b.mu.Unlock()
+
+	// Cancelling a refresh keeps the tables that are there.
+	a.schemas[c.ID] = &schemaState{ready: true, schemas: []db.Schema{{Name: "main"}}}
+	a.loadSchema(c.ID)
+	for _, item := range a.sidebar.connectionMenu(a.connections[0], a.connections) {
+		if item.label == "Cancel loading" {
+			item.do()
+		}
+	}
+	stopped("the menu")
+	if got := a.schemas[c.ID]; got.loading || got.err != "" || len(got.schemas) != 1 {
+		t.Errorf("after cancelling a refresh: %+v", got)
+	}
+}
+
+func TestLoadingTheSidebarHasATimeLimit(t *testing.T) {
+	defer func(before time.Duration) { schemaTimeout = before }(schemaTimeout)
+	schemaTimeout = 10 * time.Millisecond
+	b, c := newTestBackend(t)
+	b.conns[c.ID] = &connSlot{conn: stuckConn{stopped: make(chan struct{}, 1)}}
+	a := openApp(t, b)
+	a.loadSchema(c.ID)
+	wait(t, a, "the time limit", func() bool { return !a.schemas[c.ID].loading })
+	if got := a.schemas[c.ID].err; !strings.Contains(got, "took too long") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestTabsThatDoNotFitScrollSideways(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	family, err := theme("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ui.SetSkin(family.Skin)
+	a.ui.UseSkinMotion() // as in a window, where size changes are animated
+	q := openedQuery(t, a, c, "SELECT 1")
+	// add presses the button that is there, and checks that it is the only one.
+	add := func(s *tabStrip) {
+		t.Helper()
+		fixed := a.ui.Visible(s.id + "-arrows")
+		if a.ui.Visible(s.id+"-add") == fixed || a.ui.Visible(s.id+"-add-fixed") != fixed {
+			t.Fatalf("%s, arrows %v: the wrong button to add a tab shows", s.id, fixed)
+		}
+		if fixed {
+			click(t, a, s.id+"-add-fixed")
+		} else {
+			click(t, a, s.id+"-add")
+		}
+	}
+	check := func(s *tabStrip, first string) {
+		t.Helper()
+		strip := s.id
+		arrows, area := strip+"-arrows", strip+"-scroll"
+		if a.ui.Visible(arrows) {
+			t.Errorf("%s has arrows while everything fits", strip)
+		}
+		for range 20 {
+			add(s)
+			for range 5 { // the arrows appear after a layout, and the strip scrolls after another one
+				settle(t, a)
+			}
+		}
+		wait(t, a, strip+" to show arrows", func() bool { return a.ui.Visible(arrows) })
+		last := s.selected
+		visible := func(id string) bool {
+			t.Helper()
+			settle(t, a)
+			view, _ := a.ui.Bounds(strip + "-wheel")
+			tab, ok := a.ui.Bounds(id)
+			if !ok || tab.Y < view.Y || tab.Y+tab.H > view.Y+view.H {
+				t.Fatalf("%s is not level with its strip: %+v in %+v", id, tab, view)
+			}
+			return tab.X >= view.X-1 && tab.X+tab.W <= view.X+view.W+1
+		}
+		wait(t, a, "the newest tab to scroll into view", func() bool { return visible(last) && visible(s.edge) })
+		view, _ := a.ui.Bounds(strip + "-wheel")
+		x, y := view.X+view.W/2, view.Y+view.H/2
+		for _, precise := range []bool{false, true} { // a mouse and a trackpad
+			w, _ := a.ui.Lookup(area)
+			before := w.ScrollX
+			a.ui.HandleScroll(fluidui.ScrollInput{X: x, Y: y, DeltaY: -80, Precise: precise})
+			if visible(last); before-w.ScrollX < 79.9 || before-w.ScrollX > 80.1 {
+				t.Errorf("%s, precise %v: the wheel moved the tabs by %v, want 80", strip, precise, before-w.ScrollX)
+			}
+			a.ui.StepScroll(1)
+		}
+		a.ui.HandleScroll(fluidui.ScrollInput{X: x, Y: y, DeltaX: -1e5, Precise: true})
+		if !visible(first) {
+			t.Errorf("%s: scrolling left does not reach the first tab", strip)
+		}
+		for range 10 {
+			click(t, a, strip+"-right")
+			a.ui.StepScroll(1)
+		}
+		if !visible(last) {
+			t.Errorf("%s: the arrow does not reach the last tab", strip)
+		}
+		for range 10 {
+			click(t, a, strip+"-left")
+			a.ui.StepScroll(1)
+		}
+		if !visible(first) {
+			t.Errorf("%s: the arrow does not reach the first tab", strip)
+		}
+	}
+	id := q.tab.ID
+	check(q.strip, "pane"+id+"-"+q.panes[0].key)
+	check(a.strip, "tab-"+id)
+	for range 20 {
+		a.closeTab(a.tabs.Active)
+	}
+	wait(t, a, "the arrows to go once everything fits", func() bool { return !a.ui.Visible("tabs-arrows") && a.ui.Visible("tabs-add") })
+
+	// Where only the button does not fit, hiding it must not bring it back.
+	for len(a.tabs.Tabs) < 6 {
+		a.newQuery()
+	}
+	seen := map[bool]bool{}
+	for size := 16.0; size <= 50; size += 0.25 {
+		a.must(a.ui.SetResizableLayout("split", map[string]float64{"sidebar": size, "main": 100 - size}))
+		for range 4 {
+			settle(t, a)
+		}
+		arrows := a.ui.Visible("tabs-arrows")
+		seen[arrows] = true
+		for range 2 {
+			if settle(t, a); a.ui.Visible("tabs-arrows") != arrows {
+				t.Fatalf("the arrows come and go with a sidebar of %v%%", size)
+			}
+		}
+	}
+	if len(seen) != 2 {
+		t.Error("the tabs never stopped fitting, so this tested nothing")
+	}
+}
+
+// sidebarRow finds a row by its text.
+func sidebarRow(a *app, text string) *sideRow {
+	for i := range a.sidebar.rows {
+		if a.sidebar.rows[i].text == text {
+			return &a.sidebar.rows[i]
+		}
+	}
+	return nil
+}
+
+func TestNothingRunsBeforeConnecting(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	b.Disconnect(c.ID)
+	a := openApp(t, b)
+	c = a.connections[0]
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	table := a.pages[a.tabs.Active].(*tableTab)
+	q := openedQuery(t, a, c, "SELECT 1")
+	status := func() string { return a.sidebar.rows[0].status }
+	press := func(text string) {
+		t.Helper()
+		settle(t, a)
+		row := sidebarRow(a, text)
+		if row == nil || !row.button {
+			t.Fatalf("there is no button %s in the sidebar", text)
+		}
+		row.choose()
+	}
+
+	a.sidebar.toggleConnection(c) // shows the button, and connects nothing
+	a.sidebar.filterBy("t")
+	settle(t, a)
+	if len(a.sidebar.rows) != 0 || !shows(a, "in the connected databases") {
+		t.Error("the filter does not say that it searches open connections only")
+	}
+	a.sidebar.filterBy("")
+	q.editor.onChange("SELECT 1")
+	q.run(false)
+	settle(t, a)
+	if b.Connected(c.ID) || q.running || table.grid != nil {
+		t.Fatal("something connected without being asked")
+	}
+	if status() != "Not connected" || !shows(a, "Not connected") || !shows(a, "first.") {
+		t.Error("it does not say that there is no connection")
+	}
+	if _, ok := a.ui.Lookup("run-" + q.tab.ID); ok {
+		t.Error("Run is there without a connection")
+	}
+
+	press("Connect")
+	wait(t, a, "the tables", func() bool { return sidebarRow(a, "t") != nil })
+	if status() != "Connected" || !shows(a, "Connected") {
+		t.Error("it does not say that it is connected")
+	}
+	wait(t, a, "the open table to load", func() bool { return table.grid != nil })
+	click(t, a, "run-"+q.tab.ID)
+	wait(t, a, "the query", func() bool { return !q.running && q.shown().grid != nil })
+
+	press("Disconnect")
+	wait(t, a, "the connection to close", func() bool { return status() == "Not connected" && sidebarRow(a, "t") == nil })
+	if table.grid == nil || q.shown().grid == nil {
+		t.Error("disconnecting took away rows that were loaded")
+	}
+	click(t, a, "connect-"+q.tab.ID)
+	wait(t, a, "the query tab to connect", func() bool { _, ok := a.ui.Lookup("run-" + q.tab.ID); return ok })
+}
+
+func TestAFailedConnectionSaysSo(t *testing.T) {
+	b, c := newTestBackend(t)
+	c.File = filepath.Join(t.TempDir(), "missing.sqlite")
+	if _, err := b.SaveConnection(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	a.sidebar.toggleConnection(a.connections[0])
+	a.connect(c.ID)
+	wait(t, a, "the error", func() bool { return a.sidebar.rows[0].status == "Connection failed" })
+	if sidebarRow(a, "Connect") == nil {
+		t.Error("there is no way to try again")
+	}
+}
+
+func TestLosingWorkAsksFirst(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+	b.CloseTab("setup")
+	a := openApp(t, b)
+	c = a.connections[0]
+	quits := make(chan bool, 1)
+	mayQuit := func() bool { return a.mayQuit(func() { quits <- true }) }
+	if !mayQuit() {
+		t.Error("it asks although nothing is lost")
+	}
+	asked := func(what string) {
+		t.Helper()
+		wait(t, a, what, func() bool { _, ok := a.ui.Lookup(a.question); return ok })
+	}
+	answer := func(button string) {
+		t.Helper()
+		id := a.question
+		click(t, a, id+button)
+		wait(t, a, "the question to close", func() bool { _, ok := a.ui.Lookup(id); return !ok })
+	}
+
+	q := openedQuery(t, a, c, "BEGIN")
+	q.run(false)
+	wait(t, a, "the transaction", func() bool { return !q.running })
+	a.closeTab(q.tab.ID)
+	a.closeTab(q.tab.ID)
+	asked("closing the tab to ask")
+	if !shows(a, "“Query 1” has an open transaction.") || a.dialogs != 1 {
+		t.Errorf("it does not say what is lost, or asks %d times", a.dialogs)
+	}
+	answer("-cancel")
+	a.sidebar.disconnect(c)
+	asked("disconnecting to ask")
+	answer("-cancel")
+	q.moveTo("")
+	asked("another connection to ask")
+	answer("-cancel")
+	if titles(a) != "Query 1" || !b.Connected(c.ID) || q.tab.ConnectionID != c.ID {
+		t.Fatal("it went ahead without a yes")
+	}
+	runSQL(t, b, q.tab.ID, c.ID, "ROLLBACK") // fails if the transaction is gone
+
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure", func() bool { return page.designer != nil && page.designer.ready })
+	page.designer.def.Columns = page.designer.def.Columns[:1]
+	page.designer.changed()
+	a.closeTab(page.tab.ID)
+	asked("closing the table to ask")
+	answer("-cancel")
+	if mayQuit() {
+		t.Fatal("it quits without asking")
+	}
+	asked("quitting to ask")
+	if !shows(a, "“t” has changes to its structure") {
+		t.Error("it does not mention the table")
+	}
+	answer("-yes")
+	if <-quits; !mayQuit() {
+		t.Error("it asks again after a yes")
+	}
+	a.closeTab(page.tab.ID)
+	asked("closing the table to ask again")
+	answer("-yes")
+	if titles(a) != "Query 1" || a.drafts.Load() {
+		t.Errorf("after a yes: %s, drafts %v", titles(a), a.drafts.Load())
+	}
+}
+
+func TestCancellingATableKeepsTheRowsBefore(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	runSQL(t, b, "setup", c.ID, "INSERT INTO t VALUES (1), (2), (3)")
+	a := openApp(t, b)
+	a.changeSettings(func(s *store.Settings) { s.PageSize = 1 })
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	wait(t, a, "the rows", func() bool { return page.grid != nil })
+	shown := page.grid
+	page.page++
+	page.load()
+	page.cancel()
+	time.Sleep(20 * time.Millisecond) // the answer that nobody waits for any more
+	settle(t, a)
+	if page.busy || page.grid != shown || page.page != 0 || page.err != "" {
+		t.Errorf("busy %v, page %d, error %q", page.busy, page.page, page.err)
+	}
+	page.turn(1)()
+	wait(t, a, "the next page", func() bool { return page.grid != shown })
+	if got := *page.grid.text(0)[0]; got != "2" {
+		t.Errorf("the next page starts with %s", got)
+	}
+}
+
+func TestTheRowLimitOfAQuery(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "")
+	if got := q.rowLimit(); got != 1000 {
+		t.Errorf("new users start with %d", got)
+	}
+	a.changeSettings(func(s *store.Settings) { s.RowLimit = 0 })
+	settle(t, a)
+	if _, ok := a.ui.Lookup("limit-" + q.tab.ID); !ok || q.rowLimit() != 0 {
+		t.Error("without a limit it does not say so")
+	}
+	q.limit = 100
+	if q.rowLimit() != 100 {
+		t.Error("the limit chosen for the query is ignored")
+	}
+}
+
+func TestTheEditorFollowsTheLanguage(t *testing.T) {
+	b, c := newTestBackend(t)
+	mongo, err := b.SaveConnection(db.Connection{Engine: db.MongoDB, Host: "localhost", Port: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "SELECT 1")
+	language := func() syntax.Language {
+		w, _ := a.ui.Lookup(q.editor.id)
+		return w.Syntax
+	}
+	before := language()
+	q.moveTo(mongo.ID)
+	settle(t, a)
+	if after := language(); before != syntax.SQL || after != syntax.JavaScript {
+		t.Errorf("got %v, then %v", before, after)
+	}
+}
+
+func TestARunningQueryShowsItsTime(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "SELECT 1; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n")
+	q.run(true)
+	wait(t, a, "the time", func() bool { return shows(a, "Running 2 of 2 · 1s") })
+	click(t, a, "cancel-"+q.tab.ID)
+	wait(t, a, "the query to stop", func() bool { return !q.running })
 }

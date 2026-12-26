@@ -131,6 +131,9 @@ func TestRedis(t *testing.T) {
 	}
 
 	run(t, s, "MULTI")
+	if !s.(Transactor).InTransaction(t.Context()) {
+		t.Error("it does not see the open MULTI")
+	}
 	if r := run(t, s, "SET plain 1"); r.Notice != "QUEUED" {
 		t.Errorf("queued: %+v", r)
 	}
@@ -138,6 +141,9 @@ func TestRedis(t *testing.T) {
 		t.Error("another session saw an open MULTI")
 	}
 	run(t, s, "EXEC")
+	if s.(Transactor).InTransaction(t.Context()) {
+		t.Error("EXEC did not end it")
+	}
 
 	// Cancelling must end a command that waits, and say that SELECT is forgotten.
 	run(t, s, "SELECT 14")

@@ -2,8 +2,10 @@ package main
 
 import (
 	"crypto/rand"
+	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -25,12 +27,14 @@ type page interface {
 // app is the main window.
 type app struct {
 	*screen
-	tabs     store.Tabs
-	pages    map[string]page
-	sidebar  *sidebar
-	renaming string             // the tab whose name is an input
-	revealed string             // the active tab that was scrolled into view
-	split    map[string]float64 // how wide the panels were before the sidebar was hidden
+	tabs    store.Tabs
+	pages   map[string]page
+	sidebar *sidebar
+	strip   *tabStrip
+	split   map[string]float64 // how wide the panels were before the sidebar was hidden
+
+	drafts atomic.Bool // some table has changes that were not applied
+	sure   atomic.Bool // the user agreed to quit
 }
 
 func newApp(b *Backend) *app {
@@ -39,9 +43,28 @@ func newApp(b *Backend) *app {
 	for i := range a.tabs.Tabs { // tabs saved by older versions have no names
 		a.name(i)
 	}
+	a.strip = &tabStrip{screen: a.screen, id: "tabs", tab: "tab", label: "Open tabs", addLabel: "New query", add: a.newQuery}
 	a.sidebar = &sidebar{app: a, open: map[string]bool{}}
 	a.render = a.draw
 	return a
+}
+
+// showDamaged tells about files that could not be read. It is posted, because the window has no size yet when it starts.
+func (a *app) showDamaged() {
+	damaged := a.b.Damaged()
+	if damaged == nil {
+		return
+	}
+	a.post(func() {
+		a.dialog(dialogOptions{title: "Some of your saved data is damaged", width: 672, stay: true, focus: fmt.Sprintf("dialog%d-close", a.dialogs+1),
+			description: "BullSQL started without these files and moved them aside. To restore one, quit BullSQL, repair the file and give it its old name back."},
+			func(id string, closeDialog func()) []fluidui.Element {
+				return []fluidui.Element{
+					a.problem(id+"-files", damaged.Error()),
+					buttons(fluidui.Button("Close").ID(id + "-close").OnClick(closeDialog)),
+				}
+			})
+	})
 }
 
 func (a *app) content() fluidui.Element {
@@ -56,9 +79,7 @@ func (a *app) content() fluidui.Element {
 			fluidui.FlexColumn(
 				fluidui.FlexRow(
 					show,
-					fluidui.NewScrollArea(fluidui.ScrollAreaProps{}, fluidui.FlexRow().ID("tabs").Height(fluidui.Percent(100)).NoShrink()).
-						ID("tabscroll").WithFlex(fluidui.FlexStyle{Direction: fluidui.Row, Height: fluidui.Percent(100), Grow: 1, Shrink: 1, MinWidth: fluidui.Px(0), Basis: fluidui.Px(0)}),
-					iconButton("new-query", "New query", lucide.Plus, a.newQuery),
+					a.strip.build().Grow(1).MinWidth(fluidui.Px(0)).Basis(fluidui.Px(0)),
 					iconButton("settings", "Settings", lucide.Settings, a.openSettings),
 				).Height(fluidui.Px(36)).Align(fluidui.AlignCenter).Gap(4).Padding(0, 4, 0, 0).NoShrink().Fluid().Background(fluidui.Solid(fluidui.ColorSidebar)),
 				fluidui.NewSeparator(),
@@ -183,23 +204,56 @@ func (a *app) updateTab(id string, change func(*store.Tab)) {
 	}
 }
 
+// closeTab asks first if that loses a transaction, a running query or changes to a table.
 func (a *app) closeTab(id string) {
+	a.ending("Close this tab?", "Close tab", a.unsaved(id), func(tabID, _ string) bool { return tabID == id }, func() { a.dropTab(id) })
+}
+
+// unsaved names the tables with changes that were not applied, in one tab or in all of them.
+func (a *app) unsaved(id string) []string {
+	var out []string
+	for _, tab := range a.tabs.Tabs {
+		if t, ok := a.pages[tab.ID].(*tableTab); ok && (id == "" || id == tab.ID) && t.designer != nil && t.designer.unsaved() {
+			out = append(out, "“"+tabTitle(tab)+"” has changes to its structure that were not applied. They will be lost.")
+		}
+	}
+	return out
+}
+
+// noteDrafts is for mayQuit.
+func (a *app) noteDrafts() { a.drafts.Store(len(a.unsaved("")) > 0) }
+
+// mayQuit says whether nothing is lost by quitting, or asks. The system calls it on its own thread, which the interface
+// can be waiting for, so it must not wait for the interface.
+func (a *app) mayQuit(quit func()) bool {
+	if a.sure.Load() || a.opened.Load() == nil {
+		return true
+	}
+	lost := a.b.Unfinished(func(string, string) bool { return true })
+	if len(lost) == 0 && !a.drafts.Load() {
+		return true
+	}
+	a.post(func() {
+		a.askToLose("Quit BullSQL?", "Quit", append(a.unsaved(""), lost...), func() {
+			a.sure.Store(true)
+			go quit()
+		})
+	})
+	return false
+}
+
+func (a *app) dropTab(id string) {
 	i := a.at(id)
 	if i < 0 {
 		return
 	}
 	t := a.tabs.Tabs[i]
-	a.tabs.Tabs = slices.Delete(a.tabs.Tabs, i, i+1)
-	if a.tabs.Active == id {
-		a.tabs.Active = ""
-		if len(a.tabs.Tabs) > 0 {
-			a.tabs.Active = a.tabs.Tabs[min(i, len(a.tabs.Tabs)-1)].ID
-		}
-	}
+	a.tabs.Tabs, a.tabs.Active = closeAt(a.tabs.Tabs, i, a.tabs.Active, func(t store.Tab) string { return t.ID })
 	if p := a.pages[id]; p != nil {
 		p.closed()
 		delete(a.pages, id)
 		a.post(func() { a.remove("page-" + id) })
+		a.noteDrafts()
 	}
 	a.changedTabs()
 	if t.Kind == "query" && strings.TrimSpace(t.SQL) != "" {
@@ -220,28 +274,14 @@ func tabTitle(t store.Tab) string {
 }
 
 func (a *app) drawTabs() {
-	if _, typing := a.ui.Lookup("rename-tab"); typing && a.renaming != "" {
-		return // drawing again would lose what was typed
-	}
-	var tabs []fluidui.Element
+	var tabs []stripTab
 	for _, t := range a.tabs.Tabs {
 		tabs = append(tabs, a.tab(t))
 	}
-	a.fill("tabs", fluidui.FlexRow(tabs...).ID("tablist").Height(fluidui.Percent(100)))
-	if w, ok := a.ui.Lookup("tablist"); ok {
-		label := "Open tabs"
-		w.Accessibility = &fluidui.AccessibilityOptions{Role: fluidui.AccessibilityTabList, Label: &label}
-	}
-	if a.renaming != "" && a.ui.Focused() != "rename-tab" {
-		a.focusRename("rename-tab")
-	}
-	if a.revealed != a.tabs.Active { // a new tab can open past the edge
-		a.revealed = a.tabs.Active
-		a.post(func() { a.ui.Reveal("tab-" + a.tabs.Active) })
-	}
+	a.strip.set(a.tabs.Active, tabs)
 }
 
-func (a *app) tab(t store.Tab) fluidui.Element {
+func (a *app) tab(t store.Tab) stripTab {
 	owner, selected, title := a.connection(t.ConnectionID), t.ID == a.tabs.Active, tabTitle(t)
 	icon := lucide.SquareChevronRight
 	if t.Kind == "table" {
@@ -261,27 +301,22 @@ func (a *app) tab(t store.Tab) fluidui.Element {
 		}
 		r.Fill(fluidui.Rect{X: b.X + b.W - 1, Y: b.Y, W: 1, H: b.H}, 0, r.Theme.Border)
 	}
-	var name fluidui.Element
-	if a.renaming == t.ID {
-		name = a.renameInput("rename-tab", t.Title, func(title string) {
-			a.renaming = ""
+	tip := []string{title}
+	if owner.Name != "" {
+		tip = append(tip, owner.Name)
+	}
+	var rename func(string)
+	if t.Kind == "query" {
+		tip = append(tip, "Double-click to rename")
+		rename = func(title string) {
 			a.updateTab(t.ID, func(t *store.Tab) { t.Title = title })
 			a.refresh()
-		})
-	} else {
-		tip := []string{title}
-		if owner.Name != "" {
-			tip = append(tip, owner.Name)
 		}
-		rename := func() {}
-		if t.Kind == "query" {
-			tip = append(tip, "Double-click to rename")
-			rename = func() {
-				a.renaming = t.ID
-				a.refresh()
-			}
-		}
-		name = a.tabButton("tab-"+t.ID, title, strings.Join(tip, "\n"), selected, func(r *fluidui.Renderer, b fluidui.Rect) {
+	}
+	return stripTab{key: t.ID, label: title, tip: strings.Join(tip, "\n"), rename: rename,
+		choose: func() { a.selectTab(t.ID) },
+		close:  func() { a.closeTab(t.ID) },
+		paint: func(r *fluidui.Renderer, b fluidui.Rect) {
 			ink := r.Theme.MutedForeground
 			weight := 400
 			if selected {
@@ -295,15 +330,19 @@ func (a *app) tab(t store.Tab) fluidui.Element {
 			}
 			drawMark(r, fluidui.Rect{X: b.X + 10, Y: b.Y + (b.H-16)/2, W: 16, H: 16}, icon, owner, ink)
 			drawText(r, fluidui.Rect{X: b.X + 32, Y: b.Y, W: b.W - 34, H: b.H}, title, 13, weight, ink)
-		}, func() { a.selectTab(t.ID) }, rename, func() { a.closeTab(t.ID) }).Grow(1).MinWidth(fluidui.Px(0))
-	}
-	row := fluidui.FlexRow(name, iconButton("close-"+t.ID, "Close "+title, lucide.X, func() { a.closeTab(t.ID) })).
-		Align(fluidui.AlignCenter).Height(fluidui.Percent(100)).Width(fluidui.Px(tabWidth(title))).Padding(0, 4, 0, 0).NoShrink()
-	row.Widget.Paint = paint
-	if emphasized(owner) && selected {
-		row.Widget.Recolor = &fluidui.Recolor{Ink: inkOn(owner.Color)}
-	}
-	return row
+		},
+		row: func(name, closeButton fluidui.Element, renaming bool) []fluidui.Element {
+			if !renaming {
+				name = name.Grow(1).MinWidth(fluidui.Px(0))
+			}
+			row := fluidui.FlexRow(name, closeButton).
+				Align(fluidui.AlignCenter).Height(fluidui.Percent(100)).Width(fluidui.Px(tabWidth(title))).Padding(0, 4, 0, 0).NoShrink()
+			row.Widget.Paint = paint
+			if emphasized(owner) && selected {
+				row.Widget.Recolor = &fluidui.Recolor{Ink: inkOn(owner.Color)}
+			}
+			return []fluidui.Element{row}
+		}}
 }
 
 // tabWidth is a guess, because the renderer that could measure the title is not there yet.
@@ -321,113 +360,6 @@ func (d *doubleClick) is(id string) bool {
 	twice := d.id == id && time.Since(d.at) < 400*time.Millisecond
 	d.id, d.at = id, time.Now()
 	return twice
-}
-
-// tabButton is a tab of its own drawing. F2 or a double click renames it, Delete closes it, and arrows move to its
-// neighbours without opening them, because showing a tab can open a connection.
-func (s *screen) tabButton(id, label, tip string, selected bool, paint func(*fluidui.Renderer, fluidui.Rect), choose, rename, closeTab func()) fluidui.Element {
-	e := fluidui.Button(label).ID(id).Variant(fluidui.Ghost).Height(fluidui.Percent(100)).WithTooltip(tip).OnClick(func() {
-		if s.clicks.is(id) {
-			rename()
-		} else if !selected {
-			choose()
-		}
-	})
-	e.Widget.Accessibility = &fluidui.AccessibilityOptions{Role: fluidui.AccessibilityTab, Label: &label}
-	e.Widget.Checked = selected
-	e.Widget.PaintControl = func(r *fluidui.Renderer, w *fluidui.Widget, state fluidui.ControlState) bool {
-		if state.Hovered && !selected {
-			r.Fill(w.Bounds, 0, r.Theme.SidebarAccent)
-		}
-		paint(r, w.Bounds)
-		if state.Focused {
-			r.Border(w.Bounds.Inset(1), 4, 2, r.Theme.Ring)
-		}
-		return true
-	}
-	e.Widget.OnKey = func(key fluidui.Key, mods fluidui.Modifiers) bool {
-		switch key {
-		case fluidui.KeyF2:
-			rename()
-		case fluidui.KeyDelete:
-			closeTab()
-		case fluidui.KeyLeft, fluidui.KeyRight, fluidui.KeyHome, fluidui.KeyEnd:
-			s.moveFocus(id, key)
-		default:
-			return false
-		}
-		return true
-	}
-	return e
-}
-
-// moveFocus goes to another tab in the same list. Its tabs are the only ones with the same prefix in their IDs.
-func (s *screen) moveFocus(id string, key fluidui.Key) {
-	prefix, _, _ := strings.Cut(id, "-")
-	var tabs []string
-	for _, w := range s.ui.Inspect() {
-		if strings.HasPrefix(w.ID, prefix+"-") && s.ui.Visible(w.ID) {
-			tabs = append(tabs, w.ID)
-		}
-	}
-	at, last := slices.Index(tabs, id), len(tabs)-1
-	switch {
-	case key == fluidui.KeyHome, key == fluidui.KeyRight && at == last:
-		at = 0
-	case key == fluidui.KeyEnd, key == fluidui.KeyLeft && at == 0:
-		at = last
-	case key == fluidui.KeyLeft:
-		at--
-	default:
-		at++
-	}
-	s.must(s.ui.Focus(tabs[at]))
-}
-
-// renameInput replaces a label while it is renamed. Enter or leaving it saves, Escape does not.
-func (s *screen) renameInput(id, name string, done func(string)) fluidui.Element {
-	next, finished := name, false
-	finish := func(name string) {
-		if !finished {
-			finished = true
-			done(name)
-		}
-	}
-	e := fluidui.NewInput(fluidui.InputProps{Value: name, OnChange: func(text string) { next = text }}).ID(id).
-		AccessibleName("New name for "+name).Height(fluidui.Px(26)).Grow(1).MinWidth(fluidui.Px(80)).Margin(0, 4)
-	save := func() {
-		if next = strings.TrimSpace(next); next == "" {
-			next = name
-		}
-		finish(next)
-	}
-	e.Widget.OnKey = func(key fluidui.Key, _ fluidui.Modifiers) bool {
-		switch key {
-		case fluidui.KeyEnter:
-			save()
-		case fluidui.KeyEscape:
-			finish(name)
-		default:
-			return false
-		}
-		return true
-	}
-	changed := e.Widget.OnEvent
-	e.Widget.OnEvent = func(event fluidui.Event) {
-		if event.Type == fluidui.Blur {
-			save()
-		} else if changed != nil {
-			changed(event)
-		}
-	}
-	return e
-}
-
-func (s *screen) focusRename(id string) {
-	s.must(s.ui.Focus(id))
-	if w, ok := s.ui.Lookup(id); ok {
-		s.must(s.ui.SetSelection(id, 0, len([]rune(w.Text))))
-	}
 }
 
 // Below the tabs
@@ -488,17 +420,6 @@ func (s *screen) emphasize(banner, around string, c db.Connection) {
 
 func (a *app) drawFooter() {
 	c := a.connection(a.active().ConnectionID)
-	status := ""
-	if state := a.schemas[c.ID]; state != nil {
-		switch {
-		case state.loading:
-			status = "Connecting…"
-		case state.err != "":
-			status = "Connection failed"
-		default:
-			status = "Connected"
-		}
-	}
 	text := func(text string, weight int) fluidui.Element {
 		e := fluidui.Text(text).FontSize(12).Weight(weight)
 		if _, ok := colors[c.Color]; ok {
@@ -514,7 +435,7 @@ func (a *app) drawFooter() {
 		if name := defaultName(c); name != c.Name {
 			content = append(content, text(name, 400).Truncate().MinWidth(fluidui.Px(0)))
 		}
-		content = append(content, spacer(), text(status, 400).ID("status").NoShrink())
+		content = append(content, spacer(), text(a.status(c.ID), 400).ID("status").NoShrink())
 	}
 	a.fill("footer", fluidui.FlexRow(content...).Gap(12).Padding(0, 12).Align(fluidui.AlignCenter).Fluid().Grow(1))
 	if w, ok := a.ui.Lookup("footer"); ok {

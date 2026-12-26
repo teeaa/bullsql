@@ -51,7 +51,8 @@ func theme(density string) (skins.Family, error) {
 // schemaState is what is known about the tables of a connection. While loading, it keeps the last ones.
 type schemaState struct {
 	loading bool
-	ready   bool // schemas are valid
+	cancel  context.CancelFunc // while loading
+	ready   bool               // schemas are valid
 	schemas []db.Schema
 	err     string
 }
@@ -74,6 +75,7 @@ type screen struct {
 	waiting   bool   // render will run
 	dialogs   int    // how many were ever opened, for their IDs
 	clicks    doubleClick
+	question  string // the dialog that asks before work is lost
 }
 
 func newScreen(b *Backend) *screen {
@@ -104,6 +106,7 @@ func (s *screen) root(content fluidui.Element) fluidui.Element {
 
 func (s *screen) start(ui *fluidui.UI, start func()) {
 	s.ui = ui
+	s.b.watch(ui, s.refresh)
 	s.applyLook()
 	start()
 	s.render()
@@ -187,12 +190,17 @@ func (s *screen) must(err error) {
 
 // fill replaces what a container shows, and keeps the focus if its widget is still there.
 func (s *screen) fill(id string, content ...fluidui.Element) {
+	s.swap(id, fluidui.FlexColumn(content...).Fluid().Grow(1).MinHeight(fluidui.Px(0)))
+}
+
+// swap is fill for a single element that brings its own layout.
+func (s *screen) swap(id string, content fluidui.Element) {
 	focused := s.ui.Focused()
 	body := id + "-body"
 	if _, ok := s.ui.Lookup(body); ok {
 		s.must(s.ui.RemoveTree(body))
 	}
-	s.must(s.ui.AddChildTree(id, fluidui.FlexColumn(content...).ID(body).Fluid().Grow(1).MinHeight(fluidui.Px(0))))
+	s.must(s.ui.AddChildTree(id, content.ID(body)))
 	if focused != "" && s.ui.Focused() == "" {
 		s.ui.RestoreFocus(focused)
 	}
@@ -312,18 +320,55 @@ func (s *screen) known(id string) []db.Schema {
 	return nil
 }
 
+// status tells whether a connection is open.
+func (s *screen) status(id string) string {
+	state := s.schemas[id]
+	switch {
+	case s.b.Connected(id):
+		return "Connected"
+	case state != nil && state.loading:
+		return "Connecting…"
+	case state != nil && state.err != "":
+		return "Connection failed"
+	}
+	return "Not connected"
+}
+
+// connect opens a connection and reads its tables. Only the user starts this, so nothing connects by surprise.
+func (s *screen) connect(id string) { s.readSchema(id, true) }
+
+// loadSchema reads the tables of a connection again. Without a connection it does nothing.
 func (s *screen) loadSchema(id string) {
-	state := &schemaState{loading: true, schemas: s.known(id)}
+	if s.b.Connected(id) {
+		s.readSchema(id, false)
+	}
+}
+
+func (s *screen) readSchema(id string, connect bool) {
+	s.stopSchema(id)
+	ctx, cancel := context.WithCancel(context.Background())
+	state := &schemaState{loading: true, cancel: cancel, schemas: s.known(id)}
 	s.schemas[id] = state
 	s.refresh()
 	go func() {
-		schemas, err := s.b.Schema(context.Background(), id)
+		defer cancel()
+		var schemas []db.Schema
+		var err error
+		if connect {
+			err = s.b.Connect(ctx, id)
+		}
+		if err == nil {
+			schemas, err = s.b.Schema(ctx, id)
+		}
 		s.post(func() {
-			if s.schemas[id] != state { // disconnected, or loading again
+			if s.schemas[id] != state { // cancelled, disconnected, or loading again
 				return
 			}
 			if err != nil {
 				s.schemas[id] = &schemaState{err: err.Error()}
+				if connect { // the sidebar may be hidden or closed
+					s.fail(err)
+				}
 			} else {
 				s.schemas[id] = &schemaState{ready: true, schemas: schemas}
 			}
@@ -332,9 +377,101 @@ func (s *screen) loadSchema(id string) {
 	}()
 }
 
+// stopSchema stops loading. The caller replaces the state, so that the result is ignored.
+func (s *screen) stopSchema(id string) {
+	if state := s.schemas[id]; state != nil && state.loading {
+		state.cancel()
+	}
+}
+
+// cancelSchema stops loading and goes back to the tables known before, if there are any.
+func (s *screen) cancelSchema(id string) {
+	state := s.schemas[id]
+	if state == nil || !state.loading { // it finished while the menu was open
+		return
+	}
+	s.stopSchema(id)
+	if state.schemas != nil {
+		s.schemas[id] = &schemaState{ready: true, schemas: state.schemas}
+	} else if s.b.Connected(id) {
+		s.schemas[id] = &schemaState{err: "Cancelled."}
+	} else {
+		delete(s.schemas, id)
+	}
+	s.refresh()
+}
+
 func (s *screen) forgetSchema(id string) {
+	s.stopSchema(id)
 	delete(s.schemas, id)
 	s.refresh()
+}
+
+// connectButton opens a connection, or stops trying to.
+func (s *screen) connectButton(id string, c db.Connection) fluidui.Element {
+	if state := s.schemas[c.ID]; state != nil && state.loading {
+		return fluidui.FlexRow(fluidui.NewSpinner(), fluidui.Button("Cancel").ID(id).AccessibleName("Stop connecting to "+c.Name).Variant(fluidui.Outline).
+			OnClick(func() { s.cancelSchema(c.ID) })).Gap(8).Align(fluidui.AlignCenter).NoShrink()
+	}
+	return fluidui.Button("Connect").ID(id).AccessibleName("Connect to " + c.Name).Icon("plug").NoShrink().OnClick(func() { s.connect(c.ID) })
+}
+
+// needs says whether a connection is open, and offers to open it if not.
+func (s *screen) needs(c db.Connection) bool {
+	if s.b.Connected(c.ID) {
+		return true
+	}
+	s.toast(fluidui.ToastOptions{Title: "Connect to “" + c.Name + "” first.", ActionLabel: "Connect", OnAction: func() { s.connect(c.ID) }})
+	return false
+}
+
+// notConnected stands in for what takes a connection to show.
+func (s *screen) notConnected(id string, c db.Connection) fluidui.Element {
+	return fluidui.FlexColumn(fluidui.Text("Not connected to “"+c.Name+"”.").Muted(), s.connectButton(id, c)).Center().Gap(12).Fluid().Grow(1)
+}
+
+// losing finds out what is lost when the sessions of these tabs end.
+func (s *screen) losing(concerns func(tabID, connectionID string) bool, then func(lost []string)) {
+	if !s.b.HasSessions(concerns) {
+		then(nil)
+		return
+	}
+	go func() {
+		lost := s.b.Unfinished(concerns)
+		s.post(func() { then(lost) })
+	}()
+}
+
+// ending asks before do ends the sessions of these tabs, if that loses anything. drafts is what only the interface knows about.
+func (s *screen) ending(title, action string, drafts []string, concerns func(tabID, connectionID string) bool, do func()) {
+	s.losing(concerns, func(lost []string) {
+		if lost = append(drafts, lost...); len(lost) == 0 {
+			do()
+		} else {
+			s.askToLose(title, action, lost, do)
+		}
+	})
+}
+
+// askToLose does nothing while it is asking already, as shortcuts also work then.
+func (s *screen) askToLose(title, action string, lost []string, do func()) {
+	if _, asking := s.ui.Lookup(s.question); asking {
+		return
+	}
+	s.confirm(title, "", action, do, lossList(lost)...)
+	s.question = fmt.Sprintf("dialog%d", s.dialogs)
+}
+
+func lossList(lost []string) []fluidui.Element {
+	if len(lost) == 0 {
+		return nil
+	}
+	var lines []fluidui.Element
+	for _, text := range lost {
+		lines = append(lines, fluidui.Text(text).Fluid())
+	}
+	return []fluidui.Element{fluidui.NewScrollArea(fluidui.ScrollAreaProps{}, fluidui.FlexColumn(lines...).Gap(8).Fluid().NoShrink()).
+		Fluid().Height(fluidui.Px(float64(min(len(lost)*48, 260))))}
 }
 
 func (s *screen) changeSettings(change func(*store.Settings)) {
@@ -379,6 +516,25 @@ func drawMark(r *fluidui.Renderer, b fluidui.Rect, icon lucide.Icon, c db.Connec
 		b, ink = b.Inset(2), inkOn(c.Color)
 	}
 	_ = r.DrawIcon(b, icon, fluidui.IconOptions{Color: ink, StrokeWidth: 1.75}) // only an icon without paths fails
+}
+
+// drawStatus draws a dot 8 wide: full for an open connection, and a ring for a closed one, so that it takes no colour to tell.
+func drawStatus(r *fluidui.Renderer, x, middle float64, status string) {
+	dot := fluidui.Rect{X: x, Y: middle - 4, W: 8, H: 8}
+	shade := 0
+	if r.Theme.Dark {
+		shade = 1
+	}
+	switch status {
+	case "Connected":
+		r.Fill(dot, 4, [2]color.NRGBA{fluidui.RGB(0x16a34a), fluidui.RGB(0x22c55e)}[shade])
+	case "Connecting…":
+		r.Fill(dot, 4, [2]color.NRGBA{fluidui.RGB(0xd97706), fluidui.RGB(0xf59e0b)}[shade])
+	case "Connection failed":
+		r.Border(dot, 4, 2, r.Theme.Destructive)
+	default:
+		r.Border(dot, 4, 1.5, r.Theme.MutedForeground)
+	}
 }
 
 func mark(c db.Connection, icon lucide.Icon) fluidui.Element {

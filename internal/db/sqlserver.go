@@ -33,7 +33,7 @@ var mssqlSyntax = syntax{
 type mssqlDialect struct{ standard }
 
 func (mssqlDialect) open(_ context.Context, c Connection, password string) (*sql.DB, error) {
-	options := url.Values{"database": {c.Database}}
+	options := url.Values{"database": {c.Database}, "app name": {appName}}
 	switch c.TLS {
 	case "disable":
 		options.Set("encrypt", "disable")
@@ -205,6 +205,13 @@ func (mssqlDialect) placeholder(n int) string { return fmt.Sprintf("@p%d", n) }
 func (mssqlDialect) maxParameters() int { return 2000 } // the server allows 2100, and the driver needs a few
 
 func (mssqlDialect) begin() string { return "BEGIN TRANSACTION" }
+
+func (mssqlDialect) inTransaction(ctx context.Context, s *sqlSession) (bool, error) {
+	open, err := s.run(ctx, "SELECT @@TRANCOUNT", 0)
+	return err == nil && cellText(open.Rows[0][0]) != "0", err
+}
+
+func (mssqlDialect) lockRow(table, where string) string { return table + " WITH (UPDLOCK)" + where }
 
 func (mssqlDialect) page(query, order string, limit, offset int) string {
 	if order == "" {

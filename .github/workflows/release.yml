@@ -49,9 +49,14 @@ jobs:
       - name: Build the Windows app
         run: wails3 task windows:build ARCH=amd64 VERSION="$RELEASE_TAG"
 
+      - name: Write the checksum
+        run: cd bin && sha256sum bullsql.exe > bullsql.exe.sha256
+
       - name: Upload the app to the GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
-          files: bin/*.exe
+          files: |
+            bin/*.exe
+            bin/*.sha256

@@ -36,4 +36,4 @@ jobs:
           repo-token: ${{ github.token }}
 
       - name: Run Go tests
-        run: task test
+        run: task test -- -race

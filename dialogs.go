@@ -208,10 +208,18 @@ func (s *screen) editConnection(c db.Connection) {
 			fluidui.Button("Save connection").ID(id+"-save").Disabled(busy != "").OnClick(func() {
 				next := c
 				next.Name = cmp.Or(strings.TrimSpace(c.Name), defaultName(c), e.label)
-				attempt("save", func() (err error) { next, err = s.b.SaveConnection(next, password); return err }, func() {
-					closeDialog()
-					s.forgetSchema(next.ID) // it may lead somewhere else now
-					s.reloadConnections()
+				ends := s.b.leadsElsewhere(next, password)
+				s.ending("Save and disconnect?", "Save connection", nil, func(_, connectionID string) bool { return ends && connectionID == c.ID }, func() {
+					if ends {
+						s.stopSchema(c.ID)
+					}
+					attempt("save", func() (err error) { next, err = s.b.SaveConnection(next, password); return err }, func() {
+						closeDialog()
+						if ends {
+							s.forgetSchema(next.ID)
+						}
+						s.reloadConnections()
+					})
 				})
 			}),
 		)...))
@@ -306,7 +314,7 @@ func (a *app) openSettings() {
 				number("-limit", "Row limit", "For the results of queries", s.RowLimit, rows(rowLimits...), func(n int) { set(func(s *store.Settings) { s.RowLimit = n }) }),
 				number("-page", "Rows per page", "When you open a table", s.PageSize, rows(100, 500, 1000, 5000), func(n int) { set(func(s *store.Settings) { s.PageSize = n }) })),
 			group("Queries",
-				tick("-risky", "Warn before risky queries", "UPDATE or DELETE without WHERE, DROP, and TRUNCATE", s.ConfirmRisky, func(on bool) { set(func(s *store.Settings) { s.ConfirmRisky = on }) }),
+				tick("-risky", "Warn before risky queries", "UPDATE or DELETE without WHERE, DROP, TRUNCATE, and importing SQL files", s.ConfirmRisky, func(on bool) { set(func(s *store.Settings) { s.ConfirmRisky = on }) }),
 				tick("-notify", "Notify when long queries finish", "After 10 seconds or more, while BullSQL is in the background", s.Notify, func(on bool) {
 					go func() { // the system may ask first
 						var err error
@@ -450,6 +458,14 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 			}()
 		}
 
+		begin := start
+		if !export && format == "sql" && s.settings.ConfirmRisky {
+			begin = func() {
+				s.confirm(fmt.Sprintf("Import into “%s”?", c.Name), "This runs every statement in "+fileName(path)+". They can also change or remove what is already there.",
+					"Run the file", start, muted("You can turn this warning off in Settings."))
+			}
+		}
+
 		var out []fluidui.Element
 		if !export {
 			out = append(out, field("File", fluidui.FlexRow(
@@ -549,7 +565,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 		}
 		return append(out, buttons(
 			fluidui.Button("Close").ID(id+"-close").Variant(fluidui.Outline).OnClick(closeDialog),
-			fluidui.Button(action).ID(id+"-start").Disabled(!ready()).OnClick(start)))
+			fluidui.Button(action).ID(id+"-start").Disabled(!ready()).OnClick(begin)))
 	})
 	s.onSchemas = redraw
 }

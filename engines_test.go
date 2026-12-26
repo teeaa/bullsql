@@ -1,20 +1,13 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
 
 	"bullsql/internal/db"
 )
-
-func TestQuoteName(t *testing.T) {
-	for _, tc := range [][3]string{{db.MySQL, "a`b", "`a``b`"}, {db.Postgres, `a"b`, `"a""b"`}, {db.SQLServer, "a]b[", "[a]]b[]"}} {
-		if got := quoteName(tc[0], tc[1]); got != tc[2] {
-			t.Errorf("%s: got %s, want %s", tc[0], got, tc[2])
-		}
-	}
-}
 
 func TestHomeSchema(t *testing.T) {
 	for engine, want := range map[string]string{db.Postgres: "public", db.MySQL: "shop", "": "shop"} {
@@ -47,5 +40,8 @@ func TestEveryEngineIsDescribed(t *testing.T) {
 			t.Errorf("%s has no icon of its own, %q has it", id, other)
 		}
 		icons[icon] = id
+		if e := engineOf(id); e.designer != nil && !slices.Contains(e.designer.keyActions, "NO ACTION") {
+			t.Errorf("%s has no actions for foreign keys", id) // the designer starts with this one
+		}
 	}
 }

@@ -18,6 +18,9 @@ type dialect interface {
 	// stream runs one statement on s.conn. onRow may return errStop to end early,
 	// and keeps the rows it gets. limit is a hint that lets the server do less.
 	stream(ctx context.Context, s *sqlSession, stmt string, limit int, onColumns func([]Column) error, onRow func([]any) error) (affected int64, err error)
+	// inTransaction reports whether the user has a transaction open, which has to
+	// survive this. s.mu is held, so use s.run.
+	inTransaction(ctx context.Context, s *sqlSession) (bool, error)
 
 	// listColumns returns schema, table, is view, column, type and is key for
 	// every column, in order. Empty schemas and tables have a row too, with "" for the rest.
@@ -43,7 +46,10 @@ type dialect interface {
 	literal(v any) string
 	placeholder(n int) string // counts from 1
 	maxParameters() int       // in one statement
-	begin() string            // starts a transaction
+	begin() string            // starts a transaction that is about to write
+	// lockRow is what follows FROM in a query for one row that nobody else may
+	// change until the transaction ends. where starts with " WHERE ".
+	lockRow(table, where string) string
 	// page limits a query to some rows. order is empty or starts with " ORDER BY ".
 	page(query, order string, limit, offset int) string
 	// isBinary reports whether text for a column of this type has to be hexadecimal.
@@ -92,6 +98,8 @@ func (standard) placeholder(int) string { return "?" }
 func (standard) maxParameters() int { return 30000 }
 
 func (standard) begin() string { return "BEGIN" }
+
+func (standard) lockRow(table, where string) string { return table + where }
 
 func (standard) page(query, order string, limit, offset int) string {
 	return fmt.Sprintf("%s%s LIMIT %d OFFSET %d", query, order, limit, offset)

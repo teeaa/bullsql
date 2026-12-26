@@ -159,9 +159,6 @@ func TestSessionKeepsStateAndLimits(t *testing.T) {
 		if _, err := b.Run(t.Context(), "SELECT nope FROM t", 10); err == nil || !strings.Contains(err.Error(), "nope") {
 			t.Errorf("error: %v", err)
 		}
-		if _, err := c.Schema(t.Context()); err != nil {
-			t.Fatal(err)
-		}
 		req := BrowseRequest{Schema: schemaName(c), Table: "t", Limit: 5, Offset: 895}
 		if r, err := b.Browse(t.Context(), req); err != nil || len(r.Rows) != 5 || r.Truncated || cellText(r.Rows[4][0]) != "900" {
 			t.Errorf("last page: %v %+v", err, r)
@@ -173,6 +170,86 @@ func TestSessionKeepsStateAndLimits(t *testing.T) {
 		req.Limit = 0
 		if r, err := b.Browse(t.Context(), req); err != nil || len(r.Rows) != 900 || r.Truncated || cellText(r.Rows[0][0]) != "900" {
 			t.Errorf("no limit: %v %+v", err, r)
+		}
+	})
+}
+
+func TestPagesNeitherRepeatNorSkipRows(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		// The rows are not stored in the order of the key, or it would seem to work without one.
+		runAll(t, c, `CREATE TABLE t (a INT, b INT, same INT, PRIMARY KEY (a, b));
+			INSERT INTO t VALUES (2, 1, 7), (1, 3, 7), (2, 3, 7), (1, 1, 7), (2, 2, 7), (1, 2, 7), (0, 0, 8)`)
+		s := c.Session() // Schema was not called, as when tabs are restored
+		defer s.Close()
+		for _, tc := range []struct {
+			orderBy string
+			desc    bool
+			want    string
+		}{
+			{"", false, "00 11 12 13 21 22 23 "},
+			{"same", false, "11 12 13 21 22 23 00 "},
+			{"same", true, "00 23 22 21 13 12 11 "},
+			{"a", false, "00 11 12 13 21 22 23 "}, // SQL Server refuses to sort by a column twice
+			{"b", true, "23 13 22 12 21 11 00 "},
+		} {
+			got := ""
+			for offset := 0; offset < 7; offset += 2 {
+				r, err := s.Browse(t.Context(), BrowseRequest{Schema: schemaName(c), Table: "t", OrderBy: tc.orderBy, Desc: tc.desc, Limit: 2, Offset: offset})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range r.Rows {
+					got += cellText(row[0]) + cellText(row[1]) + " "
+				}
+			}
+			if got != tc.want {
+				t.Errorf("sorted by %q, descending %v: got %s, want %s", tc.orderBy, tc.desc, got, tc.want)
+			}
+		}
+		run(t, s, "CREATE VIEW v AS SELECT b, same FROM t") // has no key
+		for _, orderBy := range []string{"", "same"} {
+			if r, err := s.Browse(t.Context(), BrowseRequest{Schema: schemaName(c), Table: "v", OrderBy: orderBy, Limit: 2}); err != nil || len(r.Rows) != 2 {
+				t.Errorf("a view sorted by %q: %v %+v", orderBy, err, r)
+			}
+		}
+	})
+}
+
+func TestCommitNeverHidesARollback(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		runAll(t, c, "CREATE TABLE t (id INT)")
+		ends := []string{"COMMIT"}
+		answersRollback := c.engine == Postgres || c.engine == DuckDB
+		if c.engine == DuckDB {
+			ends = append(ends, "END", "/* a /* b */ c */ commit")
+		}
+		if c.engine == Postgres {
+			ends = append(ends, "END", "/* a /* b */ c */ commit work", "PREPARE TRANSACTION 'x'")
+		}
+		for _, end := range ends {
+			s := c.Session()
+			defer s.Close()
+			run(t, s, c.dialect.begin())
+			run(t, s, "INSERT INTO t VALUES (1)")
+			if _, err := s.Run(t.Context(), "SELECT * FROM missing", 0); err == nil {
+				t.Fatal("a missing table was found")
+			}
+			_, err := s.Run(t.Context(), end, 0)
+			saved := cellText(run(t, s, "SELECT count(*) FROM t").Rows[0][0]) != "0"
+			if saved == (err != nil) {
+				t.Errorf("%s: saved %v, but the error is %v", end, saved, err)
+			}
+			if answersRollback && (err == nil || !strings.Contains(err.Error(), "was rolled back")) {
+				t.Errorf("%s: %v", end, err)
+			}
+			// A rollback that was asked for is no error.
+			run(t, s, c.dialect.begin())
+			if _, err := s.Run(t.Context(), "SELECT * FROM missing", 0); err == nil {
+				t.Fatal("a missing table was found")
+			}
+			run(t, s, "ROLLBACK")
 		}
 	})
 }
@@ -646,6 +723,38 @@ func TestCSVKeepsEmptyRowsOfOneColumn(t *testing.T) {
 		}
 		if n := cellText(run(t, s, "SELECT count(*) FROM t").Rows[0][0]); n != "5" {
 			t.Errorf("%s of 5 rows came back", n)
+		}
+	})
+}
+
+func TestInTransaction(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		s := c.Session().(*sqlSession)
+		defer s.Close()
+		open := func() bool { return s.InTransaction(t.Context()) }
+		if open() {
+			t.Error("a session that did nothing has one")
+		}
+		run(t, s, "CREATE TABLE t (id INT)")
+		run(t, s, "SELECT * FROM t")
+		if open() {
+			t.Error("a finished statement left one")
+		}
+		begin := "BEGIN"
+		if name == "sqlserver" {
+			begin = "BEGIN TRANSACTION"
+		}
+		run(t, s, begin)
+		run(t, s, "INSERT INTO t VALUES (1)")
+		for range 2 { // asking must not end it
+			if !open() {
+				t.Error("it does not see the transaction")
+			}
+		}
+		run(t, s, "ROLLBACK")
+		if r := run(t, s, "SELECT * FROM t"); open() || len(r.Rows) != 0 {
+			t.Errorf("after the rollback: %d rows", len(r.Rows))
 		}
 	})
 }

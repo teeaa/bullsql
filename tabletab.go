@@ -25,11 +25,13 @@ type tableTab struct {
 	page    int
 	orderBy string
 	desc    bool
-	size    int // rows per page, as last loaded
+	size    int  // rows per page, as last loaded
+	due     bool // loads as soon as there is a connection
+	shown   db.BrowseRequest
 }
 
 func newTableTab(a *app, t store.Tab) *tableTab {
-	b := &tableTab{app: a, tab: t, view: "data"}
+	b := &tableTab{app: a, tab: t, view: "data", due: true}
 	if t.Table == "" {
 		b.view = "structure"
 	}
@@ -44,12 +46,7 @@ func (t *tableTab) build() fluidui.Element {
 	return fluidui.FlexColumn(fluidui.FlexColumn().ID("views-"+id).Fluid().NoShrink(), part("data"), part("structure"))
 }
 
-func (t *tableTab) started() {
-	if t.tab.Table != "" {
-		t.load()
-	}
-	t.refresh()
-}
+func (t *tableTab) started() { t.refresh() }
 
 // editable says whether the designer can show this table.
 func (t *tableTab) editable(c db.Connection) bool {
@@ -89,12 +86,17 @@ func (t *tableTab) refresh() {
 	}
 	t.show("data-"+id, t.view == "data")
 	t.show("structure-"+id, t.view == "structure" && editable)
-	if t.view == "structure" && editable && t.designer == nil { // from then on it stays, with the changes not applied yet
+	connected := t.b.Connected(c.ID)
+	if t.view != "structure" || !editable || t.designer != nil {
+		// Once it is there it stays, with the changes not applied yet.
+	} else if t.tab.Table != "" && !connected {
+		t.fill("structure-"+id, t.notConnected("connect-structure-"+id, c))
+	} else {
 		t.designer = &designer{app: t.app, id: "structure-" + id, tab: t.tab, applied: t.applied}
 		t.designer.load()
 	}
 	if t.tab.Table != "" {
-		if t.size != t.settings.PageSize && t.request > 0 {
+		if connected && (t.due || t.size != t.settings.PageSize) {
 			t.page = 0
 			t.load()
 			return
@@ -117,10 +119,22 @@ func (t *tableTab) closed() {
 	go t.b.CloseTab(t.tab.ID)
 }
 
+// cancel stops loading and goes back to the rows shown before, if there are any.
+func (t *tableTab) cancel() {
+	t.b.Cancel(t.tab.ID)
+	if t.grid == nil { // the error offers to try again
+		return
+	}
+	t.request++
+	t.busy = false
+	t.page, t.orderBy, t.desc = t.shown.Offset/max(t.shown.Limit, 1), t.shown.OrderBy, t.shown.Desc
+	t.post(t.drawData)
+}
+
 func (t *tableTab) load() {
 	t.request++
 	request := t.request
-	t.busy = true
+	t.busy, t.due = true, false
 	t.size = t.settings.PageSize
 	req := db.BrowseRequest{Schema: t.tab.Schema, Table: t.tab.Table, OrderBy: t.orderBy, Desc: t.desc, Limit: t.size, Offset: t.page * t.size}
 	t.drawData()
@@ -138,6 +152,7 @@ func (t *tableTab) load() {
 				t.err = err.Error()
 			} else {
 				old := t.grid
+				t.shown = req
 				t.grid = newGrid(t.screen, "grid-"+t.tab.ID, t.tab.Table, result)
 				t.grid.firstRow, t.grid.sort, t.grid.desc, t.grid.controls = req.Offset+1, req.OrderBy, req.Desc, t.controls
 				if t.paged() {
@@ -159,6 +174,9 @@ func (t *tableTab) paged() bool {
 
 // sortBy sorts up on the first click, down on the second, and goes back to the default order on the third.
 func (t *tableTab) sortBy(column string) {
+	if !t.needs(t.connection(t.tab.ConnectionID)) {
+		return
+	}
 	switch {
 	case t.orderBy != column:
 		t.orderBy, t.desc = column, false
@@ -180,29 +198,43 @@ func (t *tableTab) turn(by int) func() {
 
 func (t *tableTab) controls() []fluidui.Element {
 	id := t.tab.ID
-	refresh := iconButton("reload-"+id, "Refresh", lucide.RefreshCw, func() { t.post(t.load) }).Disabled(t.busy)
+	still := t.busy || !t.b.Connected(t.tab.ConnectionID)
+	refresh := iconButton("reload-"+id, "Refresh", lucide.RefreshCw, func() { t.post(t.load) }).Disabled(still)
 	if t.busy {
-		refresh = fluidui.FlexRow(fluidui.NewSpinner()).Center().Size(28, 28).NoShrink()
+		refresh = fluidui.FlexRow(fluidui.NewSpinner(), t.cancelButton()).Gap(8).Align(fluidui.AlignCenter).NoShrink()
 	}
 	out := []fluidui.Element{refresh}
 	if t.paged() && t.size > 0 {
 		out = append(out,
-			iconButton("back-"+id, "Previous page", lucide.ChevronLeft, t.turn(-1)).Disabled(t.busy || t.page == 0),
+			iconButton("back-"+id, "Previous page", lucide.ChevronLeft, t.turn(-1)).Disabled(still || t.page == 0),
 			fluidui.Text("Page "+humanize.Comma(int64(t.page+1))).FontSize(12).NoShrink(),
-			iconButton("on-"+id, "Next page", lucide.ChevronRight, t.turn(1)).Disabled(t.busy || !t.grid.result.Truncated))
+			iconButton("on-"+id, "Next page", lucide.ChevronRight, t.turn(1)).Disabled(still || !t.grid.result.Truncated))
 	}
 	return out
 }
 
+func (t *tableTab) cancelButton() fluidui.Element {
+	return fluidui.Button("Cancel").ID("cancel-" + t.tab.ID).Icon("square").Variant(fluidui.Outline).OnClick(t.cancel).NoShrink()
+}
+
 func (t *tableTab) drawData() {
-	id := "data-" + t.tab.ID
+	id, c := "data-"+t.tab.ID, t.connection(t.tab.ConnectionID)
+	if !t.b.Connected(c.ID) && (t.grid == nil || t.err != "") {
+		t.due = true
+		t.fill(id, t.notConnected("connect-"+t.tab.ID, c))
+		return
+	}
 	switch {
 	case t.err != "":
 		t.fill(id, t.failure("table-"+t.tab.ID, t.err, func() { t.post(t.load) }))
 	case t.grid == nil:
-		t.fill(id, loading("Loading "+t.tab.Table+"…"))
+		t.fill(id, loading("Loading "+t.tab.Table+"…"), fluidui.FlexRow(t.cancelButton()).Padding(0, 16))
 	default:
-		t.fill(id, t.grid.build(), t.messages("messages-"+t.tab.ID, []message{{text: summary(t.grid.result)}}, false))
+		text := summary(t.grid.result)
+		if t.grid.result.Truncated && !t.paged() {
+			text += ". “Rows per page” in Settings sets how many to load"
+		}
+		t.fill(id, t.grid.build(), t.messages("messages-"+t.tab.ID, []message{{text: text}}, false))
 		t.grid.drawTools()
 	}
 }

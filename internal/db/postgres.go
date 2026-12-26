@@ -21,7 +21,7 @@ import (
 var postgresSyntax = syntax{
 	reserved: postgresReserved, words: postgresWords,
 	tokens:      tokenRE([]string{dashComment, blockComment}, []string{`[eE]` + escapedString, plainString, dollarString}, []string{quotedName}),
-	lowersNames: true, escapeStrings: true, dollarQuotes: true, nestedComments: true, psqlCommands: true,
+	lowersNames: true, escapeStrings: true, dollarQuotes: true, nestedComments: true, doBlocks: true, psqlCommands: true,
 	endsHere: func(s *Splitter) bool { return s.paren <= 0 && s.depth == 0 },
 }
 
@@ -32,7 +32,7 @@ func (postgresDialect) open(_ context.Context, c Connection, password string) (*
 		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
 	}
 	info := fmt.Sprintf("host=%s port=%d sslmode=%s", quote(c.Host), c.Port, quote(c.TLS))
-	for key, value := range map[string]string{"user": c.User, "password": password, "dbname": c.Database} {
+	for key, value := range map[string]string{"user": c.User, "password": password, "dbname": c.Database, "application_name": appName} {
 		if value != "" {
 			info += " " + key + "=" + quote(value)
 		}
@@ -59,6 +59,16 @@ func readsStdin(stmt string) bool {
 }
 
 const cursorPrefix = "DECLARE bullsql_cursor NO SCROLL CURSOR FOR "
+
+func (postgresDialect) inTransaction(_ context.Context, s *sqlSession) (open bool, err error) {
+	err = s.conn.Raw(func(dc any) error {
+		open = dc.(*stdlib.Conn).Conn().PgConn().TxStatus() != 'I'
+		return nil
+	})
+	return open, err
+}
+
+func (postgresDialect) lockRow(table, where string) string { return table + where + " FOR UPDATE" }
 
 func (postgresDialect) stream(ctx context.Context, s *sqlSession, stmt string, limit int, onColumns func([]Column) error, onRow func([]any) error) (affected int64, err error) {
 	if readsStdin(stmt) {
@@ -137,6 +147,9 @@ func pgExec(ctx context.Context, conn *pgx.Conn, query string, onColumns func([]
 		}
 		tag, closeErr := rr.Close()
 		affected, err = tag.RowsAffected(), errors.Join(err, closeErr)
+		if tag.String() == "ROLLBACK" && commits(Postgres, query) {
+			err = errors.Join(err, errRolledBack)
+		}
 	}
 	if closeErr := results.Close(); err == nil {
 		err = closeErr

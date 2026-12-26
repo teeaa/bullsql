@@ -267,7 +267,7 @@ func (d *dynamoConn) Export(ctx context.Context, path string, req TransferReques
 	if len(req.Tables) != 1 {
 		return nil, errors.New("choose one table to export")
 	}
-	return nil, writeFile(path, func(w io.Writer) error {
+	err := writeFile(path, func(w io.Writer) error {
 		enc := json.NewEncoder(w)
 		enc.SetEscapeHTML(false)
 		pages := dynamodb.NewScanPaginator(d.client, &dynamodb.ScanInput{TableName: &req.Tables[0], ConsistentRead: aws.Bool(true)})
@@ -291,6 +291,10 @@ func (d *dynamoConn) Export(ctx context.Context, path string, req TransferReques
 		}
 		return nil
 	})
+	if err != nil && ctx.Err() != nil {
+		err = errors.New("Cancelled.")
+	}
+	return nil, err
 }
 
 func (d *dynamoConn) Import(ctx context.Context, path string, req TransferRequest, progress func(int64)) error {
@@ -329,6 +333,9 @@ func (d *dynamoConn) Import(ctx context.Context, path string, req TransferReques
 			break
 		}
 		if err := d.write(ctx, req.Tables[0], batch); err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("Cancelled. At least the first %d items were imported.", done)
+			}
 			return fmt.Errorf("%w\nThe first %d items were imported.", dynamoError(err), done)
 		}
 		done += int64(len(batch))

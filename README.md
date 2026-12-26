@@ -22,11 +22,15 @@ Give each connection a colour, and emphasise the ones that matter. An emphasised
 
 ### A second chance
 
-BullSQL asks before it runs an `UPDATE` or `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE`, a Redis `FLUSHALL` or a MongoDB `deleteMany({})`. It shows the statement and says what is wrong with it.
+BullSQL asks before it runs an `UPDATE` or `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE`, a Redis `FLUSHALL` or a MongoDB `deleteMany({})`. It shows the statement and says what is wrong with it. It also asks before it imports an SQL file, and names the connection.
 
 <p align="center">
   <img width="384" alt="Warning that an UPDATE on production changes every row because there is no WHERE" src="assets/risky-query.png" />
 </p>
+
+### Nothing connects by itself
+
+Press a connection in the sidebar to connect or disconnect. A green dot marks the open ones, and nothing runs on the others. If closing a tab, disconnecting or quitting would roll back a transaction, stop a query or lose changes to a table, BullSQL asks first.
 
 ## Queries
 
@@ -92,7 +96,7 @@ SQLite and MongoDB have views but no functions, Redis has functions but no views
 
 - **Results:** copy rows as JSON, export them as CSV, or move a result to its own window. Numbers keep their exact digits.
 - **Import and export:** save all tables or a chosen few as SQL, or a single table as CSV, and load them back. DynamoDB tables and MongoDB collections use JSON.
-- **Search:** filter the tables of all your connections at once, by table name or also by column.
+- **Search:** filter the tables of all connected databases at once, by table name or also by column.
 - **Formatting:** right-click a query to tidy up its layout or put its keywords in capitals.
 - **Notifications:** turn them on in Settings to hear when a long query finishes while you are in another app.
 - **Passwords:** they stay in the system keychain, never in a file.
@@ -113,6 +117,18 @@ Download the latest version from [Releases](https://github.com/teeaa/bullsql/rel
 | Windows (x64) | `bullsql.exe` |
 
 Only macOS has been tested.
+
+Next to each file is its SHA-256 checksum, in a file that ends in `.sha256`. To check a download, put both in the same folder and run this there:
+
+```bash
+shasum -a 256 -c bullsql-darwin-arm64.zip.sha256
+```
+
+On Windows, compare the output of this with the text in `bullsql.exe.sha256`:
+
+```powershell
+Get-FileHash bullsql.exe
+```
 
 ### First start on macOS
 
@@ -159,13 +175,13 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 - The table designer cannot turn auto-increment on or off for a SQL Server column that already exists.
 - An SQL export from SQL Server can mix old and new rows if the data changes meanwhile, unless the database has `ALLOW_SNAPSHOT_ISOLATION` turned on.
 - Imported `.sql` files have to be UTF-8. SQL Server Management Studio saves scripts as UTF-16 unless you choose otherwise.
-- A DynamoDB `SELECT` without a key condition reads the table and uses read capacity. So does opening a table, which reads all of it unless you set "Rows per page" in Settings.
+- A DynamoDB `SELECT` without a key condition reads the table and uses read capacity. So does opening a table, which reads up to "Rows per page" in Settings. There are no further pages, so a higher number is the way to see more. The same goes for Redis.
 - In Redis, **Modify…** works for strings and for the rows of an `HGETALL`. Other values need a command, and keys cannot be imported or exported.
 - The Redis sidebar is made from the first 100,000 keys and holds about 1,000 groups. Every key can still be found under `*` or with a command.
 - A Redis connection opens one database, and does not follow a cluster to its other nodes. `SUBSCRIBE` and `MONITOR` are not supported.
 - **Format Query** leaves queries with Postgres `$$` strings alone, as well as scripts with `DELIMITER` or `GO`.
 - Long lines in the editor always wrap, and the editor has no search.
-- Settings have no row limit by default, so a query or table with millions of rows is loaded into memory in full.
+- Queries and tables load 1,000 rows at a time unless you change that in Settings. Without a limit, all rows are loaded into memory. Settings saved by an older version keep having no limit.
 
 ## Development
 

@@ -18,8 +18,8 @@ type Column struct {
 	Type string `json:"type"`
 }
 
-// Result holds one statement's outcome. Rows stay in Go so that numbers keep
-// their exact value; the interface gets text through View.
+// Result holds one statement's outcome. Its rows hold exact values; the interface
+// shows them through ResultView.Text.
 type Result struct {
 	Statement  string
 	Columns    []Column
@@ -33,27 +33,19 @@ type Result struct {
 	mongo    *mongoSource // nil if its rows cannot be found again
 }
 
+// ResultView is a result that the interface can refer to by its ID. Text gives its rows, as it would take twice the
+// memory to keep the text of all of them.
 type ResultView struct {
-	ID         string      `json:"id"`
-	Statement  string      `json:"statement"`
-	Columns    []Column    `json:"columns"`
-	Rows       [][]*string `json:"rows"` // null is SQL NULL
-	Truncated  bool        `json:"truncated"`
-	Affected   int64       `json:"affected"`
-	DurationMS int64       `json:"durationMs"`
-	Notice     string      `json:"notice"`
+	ID string
+	*Result
 }
 
 const maxCellRunes = 5000
 
-func (r *Result) View(id string) *ResultView {
-	v := &ResultView{ID: id, Statement: r.Statement, Columns: r.Columns, Truncated: r.Truncated,
-		Affected: r.Affected, DurationMS: r.DurationMS, Notice: r.Notice, Rows: make([][]*string, len(r.Rows))}
-	for i, row := range r.Rows {
-		v.Rows[i] = ViewRow(row)
-	}
-	return v
-}
+func (r *Result) View(id string) *ResultView { return &ResultView{id, r} }
+
+// Text returns a row as text, where nil is SQL NULL.
+func (v *ResultView) Text(row int) []*string { return ViewRow(v.Rows[row]) }
 
 func ViewRow(row []any) []*string {
 	cells := make([]*string, len(row))

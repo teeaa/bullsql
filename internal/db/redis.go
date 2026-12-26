@@ -21,7 +21,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var redisSyntax = syntax{lines: true, risk: redisRisk, words: redisWords}
+var redisSyntax = syntax{lines: true, risk: redisRisk, changesSchema: redisChangesSchema, words: redisWords}
 
 type redisConn struct {
 	address, user, password string
@@ -92,6 +92,7 @@ type redisSession struct {
 	client   *redis.Client
 	conn     *redis.Conn // nil until it is needed
 	database int         // that SELECT chose, or -1 if that is not certain
+	multi    bool        // MULTI waits for its EXEC
 }
 
 func (s *redisSession) Close() {
@@ -105,8 +106,16 @@ func (s *redisSession) discard() {
 		s.raw.Close()
 		s.conn.Close()
 		s.client.Close()
-		s.conn = nil
+		s.conn, s.multi = nil, false
 	}
+}
+
+func (s *redisSession) InTransaction(context.Context) bool {
+	if !s.mu.TryLock() { // a command runs
+		return true
+	}
+	defer s.mu.Unlock()
+	return s.multi
 }
 
 func (s *redisSession) connect(ctx context.Context) error {
@@ -151,6 +160,7 @@ func (s *redisSession) connect(ctx context.Context) error {
 		}
 		return err
 	}
+	_ = s.conn.ClientSetName(ctx, appName).Err() // not every login may do this
 	return nil
 }
 
@@ -242,6 +252,12 @@ func redisRisk(stmt string) string {
 	return ""
 }
 
+// redisChangesSchema is about functions only, because any command can add a key.
+func redisChangesSchema(stmt string) bool {
+	args, err := redisArgs(stmt)
+	return err == nil && strings.EqualFold(args[0].(string), "FUNCTION")
+}
+
 func (s *redisSession) Run(ctx context.Context, stmt string, limit int) (*Result, error) {
 	args, err := redisArgs(stmt)
 	if err != nil {
@@ -256,6 +272,11 @@ func (s *redisSession) Run(ctx context.Context, stmt string, limit int) (*Result
 	var reply any
 	err = s.do(ctx, func(c *redis.Conn) (err error) {
 		reply, err = c.Do(ctx, args...).Result()
+		if name == "MULTI" && err == nil {
+			s.multi = true
+		} else if slices.Contains([]string{"EXEC", "DISCARD", "RESET"}, name) {
+			s.multi = false
+		}
 		if err == nil && name == "RESET" {
 			s.database = 0
 		}

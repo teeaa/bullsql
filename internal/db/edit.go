@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bufio"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -70,22 +71,49 @@ func tokenRE(comments, strs, names []string) *regexp.Regexp {
 	return regexp.MustCompile(`(?s)` + group(comments) + group(strs) + group(names) + `([\w$\x{80}-\x{10ffff}]+|\S)`)
 }
 
+// conditionalRE is how a comment starts that MySQL or MariaDB runs, perhaps from some version on.
+var conditionalRE = regexp.MustCompile(`^/\*M?!\d*`)
+
 func tokens(engine, stmt string) []token {
+	const spaces = " \t\n\f\r"
+	syn := engines[engine].syntax
 	var out []token
 	open, groups := []int{0}, 0
-	for _, m := range engines[engine].syntax.tokens.FindAllStringSubmatch(stmt, -1) {
-		if m[1] != "" {
+	for stmt = strings.TrimLeft(stmt, spaces); stmt != ""; stmt = strings.TrimLeft(stmt, spaces) {
+		if syn.mysqlComments {
+			// A group of its own, so that a WHERE that the server may skip does not count for what is outside.
+			if start := conditionalRE.FindString(stmt); start != "" {
+				groups++
+				open, stmt = append(open, groups), stmt[len(start):]
+				continue
+			}
+			if strings.HasPrefix(stmt, "*/") {
+				open, stmt = open[:max(len(open)-1, 1)], stmt[2:]
+				continue
+			}
+		}
+		length, comment := commentOrDollarQuote(syn, stmt)
+		if comment {
+			stmt = stmt[length:]
 			continue
 		}
-		t := token{text: m[0], upper: strings.ToUpper(m[0]), kind: 'p'}
-		switch {
-		case m[2] != "":
-			t.kind = 's'
-		case m[3] != "":
-			t.kind = 'q'
-		case isWord([]rune(m[0])[0]):
-			t.kind = 'w'
+		t := token{text: stmt[:length], kind: 's'}
+		if length == 0 {
+			m := syn.tokens.FindStringSubmatch(stmt)
+			if m[1] != "" { // Splitter knows better, as with the minus signs of 5--3 in MySQL
+				m[0] = stmt[:1]
+			}
+			t = token{text: m[0], upper: strings.ToUpper(m[0]), kind: 'p'}
+			switch {
+			case m[2] != "":
+				t.kind = 's'
+			case m[3] != "":
+				t.kind = 'q'
+			case isWord([]rune(m[0])[0]):
+				t.kind = 'w'
+			}
 		}
+		stmt = stmt[len(t.text):]
 		if t.is(")") && len(open) > 1 {
 			open = open[:len(open)-1]
 		}
@@ -99,6 +127,24 @@ func tokens(engine, stmt string) []token {
 	return out
 }
 
+// commentOrDollarQuote returns the length of the comment or $$text$$ at the start of text, or 0.
+// It asks Splitter, because a pattern cannot follow nested comments or find the same $tag$ again.
+func commentOrDollarQuote(syn syntax, text string) (length int, comment bool) {
+	if !strings.ContainsRune("-#/$", rune(text[0])) {
+		return 0, false
+	}
+	s := &Splitter{r: bufio.NewReader(strings.NewReader(text)), syntax: syn}
+	r, _ := s.read() // a strings.Reader only ever returns io.EOF, here and below
+	comment, _ = s.comment(r, 0)
+	if r == '$' && syn.dollarQuotes {
+		_ = s.dollarQuote()
+	}
+	if s.buf.Len() == 1 {
+		return 0, false
+	}
+	return s.buf.Len(), comment
+}
+
 // Risk says why running a statement could lose more data than intended, or
 // returns "". It is a safety net and not a parser, so it can miss things.
 func Risk(engine, stmt string) string {
@@ -106,6 +152,19 @@ func Risk(engine, stmt string) string {
 		return risk(stmt)
 	}
 	t := tokens(engine, stmt)
+	if engines[engine].syntax.doBlocks && len(t) > 0 && t[0].is("DO") {
+		for _, code := range t {
+			if code.kind != 's' {
+				continue
+			}
+			for _, part := range blockParts(tokens(engine, code.content())) {
+				if found := risk(part); found != "" {
+					return found
+				}
+			}
+		}
+		return ""
+	}
 	if !engines[engine].syntax.batches {
 		return risk(t)
 	}
@@ -122,6 +181,46 @@ func Risk(engine, stmt string) string {
 		}
 	}
 	return ""
+}
+
+// changesSchema reports whether a statement creates, changes or removes something the sidebar lists.
+func changesSchema(engine, stmt string) bool {
+	syn := engines[engine].syntax
+	if syn.changesSchema != nil {
+		return syn.changesSchema(stmt)
+	}
+	t := tokens(engine, stmt)
+	parts := [][]token{t}
+	if syn.batches {
+		parts = batchParts(t)
+	}
+	return slices.ContainsFunc(parts, func(part []token) bool {
+		return len(part) > 0 && part[0].is("CREATE", "ALTER", "DROP", "RENAME")
+	})
+}
+
+// content is the text inside a string.
+func (t token) content() string {
+	if t.text[0] == '$' {
+		tag := t.text[:strings.IndexByte(t.text[1:], '$')+2]
+		return strings.TrimSuffix(t.text[len(tag):], tag)
+	}
+	_, text, _ := strings.Cut(t.text, "'") // after the E of E'text'
+	return strings.ReplaceAll(strings.TrimSuffix(text, "'"), "''", "'")
+}
+
+// blockParts cuts PL/pgSQL where a statement that Risk has to judge by itself begins.
+func blockParts(t []token) [][]token {
+	var out [][]token
+	from := 0
+	for i := 1; i < len(t); i++ {
+		// THEN and ELSE also stand before values, in CASE.
+		if t[i-1].is(";") || t[i-1].is("BEGIN", "THEN", "ELSE", "LOOP", "IN") && t[i].is("UPDATE", "DELETE", "DROP", "TRUNCATE", "ALTER") {
+			out = append(out, t[from:i])
+			from = i
+		}
+	}
+	return append(out, t[from:])
 }
 
 // batchParts cuts a T-SQL batch where a statement that Risk has to judge by
@@ -152,6 +251,9 @@ func risk(t []token) string {
 		what := "something"
 		if len(t) > 1 {
 			what = "a " + strings.ToLower(t[1].text)
+			if strings.ContainsAny(t[1].upper[:min(len(t[1].upper), 1)], "AEIO") { // not U, as in "a user"
+				what = "an" + what[1:]
+			}
 		}
 		return "Permanently removes " + what + "."
 	case t[0].is("TRUNCATE"):
@@ -242,6 +344,7 @@ func sourceTable(engine, stmt string) []string {
 var (
 	errNoSource = errors.New("Only rows that come straight from one table can be modified. Joined, grouped, renamed or calculated columns cannot.")
 	errStale    = errors.New("This row was changed or deleted after the query ran. Run the query again, then modify it.")
+	errIgnored  = errors.New("The database left this row as it was. A trigger or an access rule may have refused the change, or the new value means the same as the old one.")
 )
 
 // keyColumns finds the key in the result, so that a row can be told from the others.
@@ -294,8 +397,20 @@ func parseHex(text string) ([]byte, error) {
 
 // SQL databases
 
-// source asks the session itself, because only it knows its search path,
+// primaryKey asks the session itself, because only it knows its search path,
 // current database and temporary tables.
+func (s *sqlSession) primaryKey(ctx context.Context, schema, table string) ([]string, error) {
+	found, err := s.Run(ctx, s.c.dialect.keyQuery(s.c, schema, table), 0)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, row := range found.Rows {
+		names = append(names, cellText(row[0]))
+	}
+	return names, nil
+}
+
 func (s *sqlSession) source(ctx context.Context, r *Result) (table string, keys []int, err error) {
 	path := sourceTable(s.c.engine, r.Statement)
 	if path == nil {
@@ -306,13 +421,9 @@ func (s *sqlSession) source(ctx context.Context, r *Result) (table string, keys 
 		schema = path[0]
 	}
 	table = s.c.table(schema, name)
-	found, err := s.Run(ctx, s.c.dialect.keyQuery(s.c, schema, name), 0)
+	names, err := s.primaryKey(ctx, schema, name)
 	if err != nil {
 		return "", nil, err
-	}
-	var names []string
-	for _, row := range found.Rows {
-		names = append(names, cellText(row[0]))
 	}
 	same := strings.EqualFold
 	if engines[s.c.engine].syntax.lowersNames {
@@ -368,8 +479,9 @@ func (s *sqlSession) UpdateRow(ctx context.Context, r *Result, row int, changes 
 		}
 		return " WHERE " + strings.Join(parts, " AND ")
 	}
-	read := func(row []any) ([]any, error) {
-		got, err := s.Run(ctx, "SELECT "+s.c.idents(columnNames(r.Columns))+" FROM "+table+where(row), 0)
+	type runner func(ctx context.Context, stmt string, limit int) (*Result, error)
+	read := func(run runner, from string) ([]any, error) {
+		got, err := run(ctx, "SELECT "+s.c.idents(columnNames(r.Columns))+" FROM "+from, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -377,13 +489,6 @@ func (s *sqlSession) UpdateRow(ctx context.Context, r *Result, row int, changes 
 			return nil, errStale
 		}
 		return got.Rows[0], nil
-	}
-	// Comparing the whole row also catches a session that now points at another
-	// database with a table of the same name.
-	if now, err := read(old); err != nil {
-		return nil, err
-	} else if !reflect.DeepEqual(now, old) {
-		return nil, errStale
 	}
 	next, set := slices.Clone(old), []string{}
 	for _, c := range changes {
@@ -398,10 +503,26 @@ func (s *sqlSession) UpdateRow(ctx context.Context, r *Result, row int, changes 
 	if len(set) == 0 {
 		return old, nil
 	}
-	if _, err := s.Run(ctx, "UPDATE "+table+" SET "+strings.Join(set, ", ")+where(old), 0); err != nil {
+	err = s.atomically(ctx, func() error {
+		// Comparing the whole row also catches a session that now points at another
+		// database with a table of the same name.
+		now, err := read(s.run, s.c.dialect.lockRow(table, where(old)))
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(now, old) {
+			return errStale
+		}
+		done, err := s.run(ctx, "UPDATE "+table+" SET "+strings.Join(set, ", ")+where(old), 0)
+		if err == nil && done.Affected == 0 {
+			return errIgnored
+		}
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	saved, err := read(next)
+	saved, err := read(s.Run, table+where(next))
 	if err != nil {
 		return nil, fmt.Errorf("The change was saved, but the row could not be read again. Run the query again to see it.\n%w", err)
 	}

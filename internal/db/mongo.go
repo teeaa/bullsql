@@ -24,7 +24,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-var mongoSyntax = syntax{backslashes: true, javascript: true, risk: mongoRisk, words: mongoWords}
+var mongoSyntax = syntax{backslashes: true, javascript: true, risk: mongoRisk, changesSchema: mongoChangesSchema, words: mongoWords}
 
 // mongoConn is its own Session: nothing it runs leaves state behind on the server.
 type mongoConn struct {
@@ -63,6 +63,9 @@ func openMongo(ctx context.Context, c Connection, password string) (*mongoConn, 
 		uri = strings.Replace(uri, "://", "://"+url.UserPassword(c.User, password).String()+"@", 1)
 	}
 	opts := options.Client().ApplyURI(uri).SetServerSelectionTimeout(connectTimeout).SetConnectTimeout(connectTimeout)
+	if opts.AppName == nil { // the address can have one
+		opts.SetAppName(appName)
+	}
 	switch c.TLS {
 	case "disable":
 		opts.SetTLSConfig(nil)
@@ -234,7 +237,11 @@ func (m *mongoConn) Browse(ctx context.Context, req BrowseRequest) (*Result, err
 	}
 	m.mu.Unlock()
 	if order != "" {
-		stmt += fmt.Sprintf(".sort({%s: %d})", quote(order), direction)
+		sort := fmt.Sprintf("%s: %d", quote(order), direction)
+		if order != "_id" && req.Limit > 0 { // or pages repeat and skip documents that have the same value
+			sort += fmt.Sprintf(`, "_id": %d`, direction)
+		}
+		stmt += ".sort({" + sort + "})"
 	}
 	if req.Offset > 0 {
 		stmt += fmt.Sprintf(".skip(%d)", req.Offset)
