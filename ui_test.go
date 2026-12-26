@@ -1069,3 +1069,30 @@ func TestARunningQueryShowsItsTime(t *testing.T) {
 	click(t, a, "cancel-"+q.tab.ID)
 	wait(t, a, "the query to stop", func() bool { return !q.running })
 }
+
+func TestClickingASuggestion(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	for _, tc := range []struct{ down, clicks int }{{0, 1}, {0, 2}, {popupRows + 1, 1}} {
+		q := openedQuery(t, a, c, "")
+		e := q.editor
+		if err := a.ui.Focus(e.id); err != nil {
+			t.Fatal(err)
+		}
+		a.ui.TextInput("s")
+		wait(t, a, "the suggestions", func() bool { return len(e.found) > popupRows+1 })
+		for range tc.down { // far enough to scroll
+			e.key(fluidui.KeyDown, fluidui.Modifiers{})
+		}
+		want := e.found[e.first()].apply
+		popup, _ := a.ui.Bounds(e.id + "-found")
+		for range tc.clicks { // the second one comes before anything is drawn again
+			a.ui.PointerDown(popup.X+20, popup.Y+4+popupRow/2)
+			a.ui.PointerUp(popup.X+20, popup.Y+4+popupRow/2)
+		}
+		settle(t, a)
+		if e.text != want || a.ui.Focused() != e.id || e.found != nil {
+			t.Errorf("%+v: got %q, want %q", tc, e.text, want)
+		}
+	}
+}

@@ -136,7 +136,7 @@ func (e *editor) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 			e.chosen = (e.chosen + len(e.found) - 1) % len(e.found)
 			return true
 		case fluidui.KeyEnter, fluidui.KeyTab:
-			e.accept(e.chosen)
+			e.accept(e.found[e.chosen])
 			return true
 		case fluidui.KeyEscape:
 			e.hide()
@@ -238,6 +238,7 @@ func (e *editor) format(how func(engine, text string) (string, error)) {
 
 func (e *editor) suggest(explicit bool) {
 	e.hide()
+	e.chosen = 0
 	from, to := e.selection()
 	if from != to || e.ui.Focused() != e.id {
 		return
@@ -268,12 +269,11 @@ func (e *editor) suggest(explicit bool) {
 		b.Y = caret.Y - b.H - 4
 	}
 	popup := fluidui.NewCustom(e.paintFound).ID(e.id + "-found").WithBounds(b)
+	found := e.found // a press takes the focus from the editor first, which hides the popup and clears e.found
 	popup.Widget.OnPointer = func(p fluidui.PointerEvent) bool {
-		if row := e.first() + int((p.Y-4)/popupRow); p.Phase == fluidui.PointerPress && row >= 0 && row < len(e.found) {
-			e.post(func() {
-				e.accept(row)
-				e.must(e.ui.Focus(e.id))
-			})
+		if row := e.first() + int((p.Y-4)/popupRow); p.Phase == fluidui.PointerPress && row >= 0 && row < len(found) {
+			e.accept(found[row])
+			e.must(e.ui.Focus(e.id))
 		}
 		return true
 	}
@@ -306,19 +306,19 @@ func (e *editor) paintFound(r *fluidui.Renderer, b fluidui.Rect) {
 	}
 }
 
-func (e *editor) accept(i int) {
+func (e *editor) accept(s suggestion) {
 	at, _ := e.selection()
-	apply, start := e.found[i].apply, at-e.replace
+	start := at - e.replace
 	e.hide()
-	end := start + len([]rune(apply))
-	e.put(start, at, apply, end, end)
+	end := start + len([]rune(s.apply))
+	e.put(start, at, s.apply, end, end)
 }
 
 func (e *editor) hide() {
 	if e.found != nil {
 		e.remove(e.id + "-found")
 	}
-	e.found, e.chosen = nil, 0
+	e.found = nil
 }
 
 // Lines. All of these count characters, not bytes.
