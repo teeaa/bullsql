@@ -53,8 +53,8 @@ func (t token) name(engine string) string {
 
 // Patterns for tokenRE.
 const (
-	plainString    = `'[^']*'`
-	escapedString  = `'(?:\\.|[^'\\])*'`
+	plainString    = `'(?:[^']|'')*'`
+	escapedString  = `'(?:\\.|''|[^'\\])*'`
 	backtickName   = "`(?:[^`]|``)*`"
 	quotedName     = `"(?:[^"]|"")*"`
 	bracketName    = `\[(?:[^\]]|\]\])*\]`
