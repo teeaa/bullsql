@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -219,6 +220,20 @@ func compare(have, want TableDef) (diff, error) {
 		}
 	}
 	return d, nil
+}
+
+// copyRows returns the statement that fills a rebuilt table from the old one.
+func (c *sqlConn) copyRows(cols []ColumnDef, from, to string) string {
+	var names, values []string
+	for _, col := range cols {
+		if col.Orig != "" && col.Locked == "" {
+			names, values = append(names, col.Name), append(values, c.ident(col.Orig))
+		}
+	}
+	if len(names) == 0 { // every column is new: fill one with its default, or the rows would be lost
+		names, values = []string{cols[0].Name}, []string{cmp.Or(cols[0].Default, "NULL")}
+	}
+	return fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s", to, c.idents(names), strings.Join(values, ", "), from)
 }
 
 // renameColumns goes through temporary names when a new name is still taken,

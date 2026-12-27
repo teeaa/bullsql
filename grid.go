@@ -573,16 +573,16 @@ func (g *grid) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 // announce tells a screen reader which cell the keyboard is on.
 func (g *grid) announce() {
 	if g.rows.head < len(g.result.Rows) && g.column < len(g.result.Columns) {
-		text, _ := g.cell(g.rows.head, g.column)
+		text := orNull(g.text(g.rows.head)[g.column])
 		g.ui.Announce("Row " + humanize.Comma(int64(g.firstRow+g.rows.head)) + ", " + g.result.Columns[g.column].Name + ": " + shorten(text, func(string) bool { return true }))
 	}
 }
 
-func (g *grid) cell(row, column int) (text string, null bool) {
-	if v := g.text(row)[column]; v != nil {
-		return *v, false
+func orNull(v *string) string {
+	if v != nil {
+		return *v
 	}
-	return "NULL", true
+	return "NULL"
 }
 
 func (g *grid) menu(x, y float64) []menuItem {
@@ -596,9 +596,8 @@ func (g *grid) menu(x, y float64) []menuItem {
 		}
 		if column >= 0 {
 			g.column = column
-			text, null := g.cell(row, column)
 			items = append(items,
-				menuItem{label: "Copy value", disabled: null, do: func() { g.copyText(text, "Copied the value") }},
+				menuItem{label: "Copy value", disabled: g.result.Rows[row][column] == nil, do: func() { g.copyText(orNull(g.result.Whole(row, column)), "Copied the value") }},
 				menuItem{label: "Show whole value", do: func() { g.showValue(row, column) }})
 		}
 		items = append(items, menuItem{label: "Modify…", do: func() { g.modify(row) }})
@@ -640,7 +639,7 @@ func (g *grid) save() {
 }
 
 func (g *grid) showValue(row, column int) {
-	text, _ := g.cell(row, column)
+	text := orNull(g.result.Whole(row, column))
 	g.dialog(dialogOptions{title: g.result.Columns[column].Name, width: 672, onClose: g.focus}, func(id string, _ func()) []fluidui.Element {
 		return []fluidui.Element{
 			readOnly(id+"-value", text),

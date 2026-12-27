@@ -224,6 +224,43 @@ DELETE FROM p WHERE id = 3;`)
 	}
 }
 
+// A rebuild that replaces every column has nothing to copy, but must not lose the rows.
+func TestRebuildReplacesEveryColumn(t *testing.T) {
+	for _, engine := range []string{"sqlite", "duckdb"} {
+		t.Run(engine, func(t *testing.T) {
+			c := fresh(t, engine, 1)[0]
+			s := c.Session()
+			defer s.Close()
+			runAll(t, c, "CREATE TABLE t (a INTEGER PRIMARY KEY); INSERT INTO t VALUES (5), (6)")
+			replace := func(col ColumnDef, key ...string) func(*TableDef) {
+				return func(d *TableDef) { d.Columns, d.PrimaryKey = []ColumnDef{col}, key }
+			}
+			change(t, c, "t", replace(ColumnDef{Name: "id", Type: "INTEGER", AutoInc: true}, "id"))
+			if got := rowsJSON(t, run(t, s, "SELECT * FROM t ORDER BY id")); got != `{ "id": 1 }`+"\n"+`{ "id": 2 }`+"\n" {
+				t.Errorf("new ids: %s", got)
+			}
+
+			def, err := c.TableDef(t.Context(), "main", "t")
+			if err != nil {
+				t.Fatal(err)
+			}
+			replace(ColumnDef{Name: "b", Type: "INTEGER"})(def)
+			plan, err := c.Plan(t.Context(), *def)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Apply(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "NOT NULL") {
+				t.Errorf("a column without a value for the rows: %v", err)
+			}
+
+			change(t, c, "t", replace(ColumnDef{Name: "b", Type: "INTEGER", Default: "7"}))
+			if got := rowsJSON(t, run(t, s, "SELECT * FROM t")); got != `{ "b": 7 }`+"\n"+`{ "b": 7 }`+"\n" {
+				t.Errorf("the default: %s", got)
+			}
+		})
+	}
+}
+
 func TestPlanRejectsIncompleteTables(t *testing.T) {
 	c := fresh(t, "sqlite", 1)[0]
 	for want, edit := range map[string]func(*TableDef){

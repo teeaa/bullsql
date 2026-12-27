@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -357,6 +358,26 @@ func TestEditingARowCommitsOnlyWhatChanged(t *testing.T) {
 	}
 	if shown := page().grid.result.Text(0); shown[1] != nil || *shown[3] != *row[2] {
 		t.Errorf("the grid still shows the old row: %v", shown)
+	}
+}
+
+func TestShowingAWholeValue(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
+	long := strings.Repeat("word ", 2000)
+	runSQL(t, b, "setup", c.ID, "INSERT INTO t VALUES (1, '"+long+"', NULL)")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	wait(t, a, "the rows", func() bool { return page.grid != nil })
+
+	for i, want := range []string{"1", long, "NULL"} {
+		page.grid.showValue(0, i)
+		settle(t, a)
+		if w, ok := a.ui.Lookup(fmt.Sprintf("dialog%d-value", i+1)); !ok || w.Text != want {
+			t.Errorf("column %d does not show its whole value", i)
+		}
 	}
 }
 
@@ -1047,4 +1068,63 @@ func TestARunningQueryShowsItsTime(t *testing.T) {
 	wait(t, a, "the time", func() bool { return shows(a, "Running 2 of 2 · 1s") })
 	click(t, a, "cancel-"+q.tab.ID)
 	wait(t, a, "the query to stop", func() bool { return !q.running })
+}
+
+func TestClickingASuggestion(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	for _, tc := range []struct{ down, clicks int }{{0, 1}, {0, 2}, {popupRows + 1, 1}} {
+		q := openedQuery(t, a, c, "")
+		e := q.editor
+		if err := a.ui.Focus(e.id); err != nil {
+			t.Fatal(err)
+		}
+		a.ui.TextInput("s")
+		wait(t, a, "the suggestions", func() bool { return len(e.found) > popupRows+1 })
+		for range tc.down { // far enough to scroll
+			e.key(fluidui.KeyDown, fluidui.Modifiers{})
+		}
+		want := e.found[e.first()].apply
+		popup, _ := a.ui.Bounds(e.id + "-found")
+		for range tc.clicks { // the second one comes before anything is drawn again
+			a.ui.PointerDown(popup.X+20, popup.Y+4+popupRow/2)
+			a.ui.PointerUp(popup.X+20, popup.Y+4+popupRow/2)
+		}
+		settle(t, a)
+		if e.text != want || a.ui.Focused() != e.id || e.found != nil {
+			t.Errorf("%+v: got %q, want %q", tc, e.text, want)
+		}
+	}
+}
+
+func TestTryingAgainShowsThatTheTableLoads(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	id := page.tab.ID
+	has := func(id string) bool { _, ok := a.ui.Lookup(id); return ok }
+	failed := func() bool { return !page.busy && has("table-"+id+"-retry") }
+	wait(t, a, "the error", failed) // there is no such table yet
+
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	page.load() // draws at once, and the answer has to wait for the next settle
+	if !has("cancel-"+id) || has("table-"+id+"-retry") {
+		t.Error("the first load still shows the old error, or cannot be cancelled")
+	}
+	wait(t, a, "the rows", func() bool { return has("grid-" + id) })
+
+	runSQL(t, b, "setup", c.ID, "ALTER TABLE t RENAME TO u")
+	page.load()
+	wait(t, a, "another error", failed)
+	page.load()
+	if !has("cancel-"+id) || !has("grid-"+id) || has("table-"+id+"-retry") {
+		t.Error("a later load does not go back to the rows, or cannot be cancelled")
+	}
+	page.cancel()
+	settle(t, a)
+	if !has("grid-"+id) || has("table-"+id+"-retry") {
+		t.Error("cancelling does not go back to the rows")
+	}
 }

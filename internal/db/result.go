@@ -44,8 +44,18 @@ const maxCellRunes = 5000
 
 func (r *Result) View(id string) *ResultView { return &ResultView{id, r} }
 
-// Text returns a row as text, where nil is SQL NULL.
+// Text returns a row as text, where nil is SQL NULL. It cuts long values, see Whole.
 func (v *ResultView) Text(row int) []*string { return ViewRow(v.Rows[row]) }
+
+// Whole returns the text of one cell without cutting it, where nil is SQL NULL.
+func (v *ResultView) Whole(row, column int) *string {
+	value := v.Rows[row][column]
+	if value == nil {
+		return nil
+	}
+	s := cellText(value)
+	return &s
+}
 
 func ViewRow(row []any) []*string {
 	cells := make([]*string, len(row))

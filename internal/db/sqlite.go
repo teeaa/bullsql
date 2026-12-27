@@ -177,19 +177,13 @@ func (sqliteDialect) plan(c *sqlConn, have, want TableDef, d diff) ([]string, er
 	}
 
 	// https://www.sqlite.org/lang_altertable.html#otheralter
-	from, to := []string{}, []string{}
-	for _, col := range want.Columns {
-		if col.Orig != "" && col.Locked == "" {
-			from, to = append(from, col.Orig), append(to, col.Name)
-		}
-	}
 	temp := "bullsql_new_" + want.Name
 	tempLit, nameLit := "'"+strings.ReplaceAll(temp, "'", "''")+"'", "'"+strings.ReplaceAll(want.Name, "'", "''")+"'"
 	stmts = append(stmts, "PRAGMA legacy_alter_table = ON", c.dialect.createTable(c, want, temp))
 	autoInc := func(t TableDef) bool {
 		return slices.ContainsFunc(t.Columns, func(col ColumnDef) bool { return col.AutoInc })
 	}
-	stmts = append(stmts, fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s", c.table(want.Schema, temp), c.idents(to), c.idents(from), table))
+	stmts = append(stmts, c.copyRows(want.Columns, table, c.table(want.Schema, temp)))
 	if autoInc(have) && autoInc(want) { // keep the counter, so deleted ids are not handed out again
 		stmts = append(stmts, "DELETE FROM sqlite_sequence WHERE name = "+tempLit,
 			"INSERT INTO sqlite_sequence (name, seq) SELECT "+tempLit+", seq FROM sqlite_sequence WHERE name = "+nameLit)
@@ -269,6 +263,7 @@ func (sqliteDialect) begin() string { return "BEGIN IMMEDIATE" }
 
 // inTransaction tries a plain BEGIN, which takes no lock and is refused inside a transaction.
 func (sqliteDialect) inTransaction(ctx context.Context, s *sqlSession) (bool, error) {
+	ctx = context.WithoutCancel(ctx) // or a cancel between the two, or late in the first, leaves the transaction open
 	if _, err := s.run(ctx, "BEGIN", 0); err != nil {
 		if strings.Contains(err.Error(), "within a transaction") {
 			return true, nil
@@ -349,7 +344,7 @@ func (sqliteDialect) keyQuery(c *sqlConn, schema, table string) string {
 	if schema != "" {
 		in = ", " + c.dialect.literal(schema)
 	}
-	return "SELECT name FROM pragma_table_info(" + c.dialect.literal(table) + in + ") WHERE pk > 0"
+	return "SELECT name FROM pragma_table_info(" + c.dialect.literal(table) + in + ") WHERE pk > 0 ORDER BY pk"
 }
 
 func (sqliteDialect) checkTable(t TableDef) error {

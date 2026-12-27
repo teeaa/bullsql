@@ -134,7 +134,7 @@ func (t *tableTab) cancel() {
 func (t *tableTab) load() {
 	t.request++
 	request := t.request
-	t.busy, t.due = true, false
+	t.busy, t.due, t.err = true, false, ""
 	t.size = t.settings.PageSize
 	req := db.BrowseRequest{Schema: t.tab.Schema, Table: t.tab.Table, OrderBy: t.orderBy, Desc: t.desc, Limit: t.size, Offset: t.page * t.size}
 	t.drawData()

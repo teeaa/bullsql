@@ -439,15 +439,9 @@ func (dialect duckdbDialect) plan(c *sqlConn, have, want TableDef, d diff) ([]st
 	want.Columns = cols
 	stmts = append(stmts, create...)
 	if rebuild {
-		var from, to []string
-		for _, col := range cols {
-			if col.Orig != "" {
-				from, to = append(from, col.Orig), append(to, col.Name)
-			}
-		}
 		stmts = append(stmts, "CREATE TEMP TABLE bullsql_old AS SELECT * FROM "+table, "DROP TABLE "+table,
 			dialect.createTable(c, want, want.Name),
-			fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM temp.bullsql_old", wanted, c.idents(to), c.idents(from)),
+			c.copyRows(cols, "temp.bullsql_old", wanted),
 			"DROP TABLE temp.bullsql_old")
 	} else {
 		alter := func(format string, args ...any) {

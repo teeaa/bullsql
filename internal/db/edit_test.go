@@ -117,6 +117,10 @@ func TestRisk(t *testing.T) {
 		{Postgres, "do $$ begin update t set a = case when b then 1 else 2 end where id = 1; end $$", false},
 		{Postgres, "do $$ begin insert into t values (1) on conflict (id) do update set a = 1; end $$", false},
 		{Postgres, "do $$ begin raise notice 'delete from t'; end $$", false},
+		{Postgres, "do 'begin raise notice ''drop table t''; end'", false},
+		{Postgres, "do 'begin update t set a = ''x'' where id = 1; end'", false},
+		{Postgres, "do 'begin update t set a = ''x where ''; end'", true},
+		{Postgres, `do e'begin update t set a = ''\\x'' where id = 1; end'`, false},
 		{Postgres, "create function f() returns void language sql as $$ delete from t $$", false},
 		{Postgres, "", false},
 	} {

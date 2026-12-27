@@ -174,6 +174,23 @@ func TestSessionKeepsStateAndLimits(t *testing.T) {
 	})
 }
 
+func TestPagesFollowTheOrderOfTheKey(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		if name == "duckdb" {
+			t.Skip("it never sorts by an index, so the order makes no difference")
+		}
+		c := fresh(t, name, 1)[0]
+		runAll(t, c, "CREATE TABLE t (a INT, b INT, c INT, PRIMARY KEY (c, a, b))")
+		s := c.Session().(*sqlSession)
+		defer s.Close()
+		for _, schema := range []string{schemaName(c), ""} {
+			if keys, err := s.primaryKey(t.Context(), schema, "t"); err != nil || strings.Join(keys, ",") != "c,a,b" {
+				t.Errorf("schema %q: %v %v", schema, keys, err)
+			}
+		}
+	})
+}
+
 func TestPagesNeitherRepeatNorSkipRows(t *testing.T) {
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]
@@ -757,4 +774,18 @@ func TestInTransaction(t *testing.T) {
 			t.Errorf("after the rollback: %d rows", len(r.Rows))
 		}
 	})
+}
+
+func TestAskingForATransactionNeverLeavesOne(t *testing.T) {
+	s := fresh(t, "sqlite", 1)[0].Session().(*sqlSession)
+	defer s.Close()
+	run(t, s, "CREATE TABLE t (id INT)")
+	for i := range 5000 { // the time runs out at a different moment in each round
+		ctx, cancel := context.WithTimeout(t.Context(), time.Duration(i%400)*250*time.Nanosecond)
+		s.InTransaction(ctx)
+		cancel()
+		if s.InTransaction(t.Context()) {
+			t.Fatalf("round %d left a transaction open", i)
+		}
+	}
 }
