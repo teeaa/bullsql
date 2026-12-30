@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/teeaa/wails-shared/uitest"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/syntax"
 
@@ -17,12 +19,16 @@ import (
 	"bullsql/internal/store"
 )
 
-// openApp lays out the main window without showing it. There is no renderer to measure text, so its size is a guess.
+// windows has the window of each app that openApp made.
+var windows = map[*app]*uitest.Window{}
+
+// openApp lays out the main window without showing it.
 func openApp(t *testing.T, b *Backend) *app {
 	t.Helper()
 	a := newApp(b)
 	ui := fluidui.NewUI()
-	ui.MeasureWidget = func(w *fluidui.Widget) (float64, float64) { return float64(len(w.Text))*8 + 20, 24 }
+	windows[a] = uitest.New(t, ui, 1280, 800)
+	t.Cleanup(func() { delete(windows, a) })
 	if err := ui.AddTree(a.root(a.content()).WithBounds(fluidui.Rect{W: 1280, H: 800})); err != nil {
 		t.Fatal(err)
 	}
@@ -33,32 +39,17 @@ func openApp(t *testing.T, b *Backend) *app {
 
 func settle(t *testing.T, a *app) {
 	t.Helper()
-	a.ui.Flush()
-	if err := a.ui.Layout(fluidui.Rect{W: 1280, H: 800}); err != nil {
-		t.Fatal(err)
-	}
+	windows[a].Frame()
 }
 
 func wait(t *testing.T, a *app, what string, done func() bool) {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
-		if settle(t, a); done() {
-			return
-		}
-	}
-	t.Fatal("still waiting for " + what)
+	windows[a].WaitFor(what, done)
 }
 
 func click(t *testing.T, a *app, id string) {
 	t.Helper()
-	settle(t, a)
-	b, ok := a.ui.Bounds(id)
-	if !ok || b.W == 0 || b.H == 0 {
-		t.Fatalf("%s is not on screen: %+v", id, b)
-	}
-	a.ui.PointerDown(b.X+b.W/2, b.Y+b.H/2)
-	a.ui.PointerUp(b.X+b.W/2, b.Y+b.H/2)
-	settle(t, a)
+	windows[a].Click(id)
 }
 
 // shows tells whether something on screen has this text.
@@ -127,6 +118,29 @@ func TestStartingWithADamagedFile(t *testing.T) {
 	healthy, _ := newTestBackend(t)
 	if a := openApp(t, healthy); a.dialogs != 0 {
 		t.Error("it complains without a damaged file")
+	}
+}
+
+func TestStartingWithAFileThatCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "connections.json"), []byte("{oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, newBackend(s))
+	if !shows(a, "Some of your saved data could not be read") || !shows(a, "settings.json: ") {
+		t.Error("it does not say which file could not be read")
+	}
+	// The damaged file has a dialog of its own, behind this one.
+	for _, id := range []string{"dialog2", "dialog1"} {
+		click(t, a, id+"-close")
+		wait(t, a, id+" to close", func() bool { _, ok := a.ui.Lookup(id); return !ok })
 	}
 }
 
@@ -408,6 +422,39 @@ func TestTheDesignerRunsTheSQLItShowed(t *testing.T) {
 	wait(t, a, "the change", func() bool { return len(rows(t, b, c, "SELECT * FROM pragma_table_info('t')")) == 1 })
 }
 
+// Picking has to run once for each choice: a second run would take the column out again.
+func TestPickingTheColumnsOfAnIndex(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (alpha TEXT, beta TEXT)")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure", func() bool { return page.designer != nil && page.designer.ready })
+	d := page.designer
+	click(t, a, d.id+"-Add-index")
+	id := d.id + "-index0-columns"
+	pick := func(name string, want ...string) {
+		t.Helper()
+		a.ui.CloseSelect() // it stays open after a choice
+		click(t, a, id)
+		a.ui.TextInput(name)
+		a.ui.KeyDown(fluidui.KeyEnter, false)
+		settle(t, a)
+		if got := d.def.Indexes[0].Columns; !slices.Equal(got, want) {
+			t.Fatalf("after picking %s: got %q, want %q", name, got, want)
+		}
+	}
+	pick("beta", "beta")
+	pick("alpha", "beta", "alpha")
+	pick("beta", "alpha")
+	if w, ok := a.ui.Lookup(id); !ok || w.Text != "alpha" {
+		t.Errorf("the button shows %q", w.Text)
+	}
+}
+
 func TestRenamingAndRemovingColumns(t *testing.T) {
 	def := db.TableDef{
 		Columns:     []db.ColumnDef{{Name: "a", Orig: "a"}, {Name: "b", Orig: "b"}},
@@ -536,6 +583,29 @@ func TestClosingADialogGivesTheFocusBack(t *testing.T) {
 	}
 }
 
+func TestTheAboutDialog(t *testing.T) {
+	b, _ := newTestBackend(t)
+	a := openApp(t, b)
+	gone := func() bool { _, ok := a.ui.Lookup("about"); return !ok }
+	for range 2 { // it can be opened again
+		a.openAbout()
+		a.openAbout() // choosing it twice shows one
+		settle(t, a)
+		if !shows(a, "Version dev") || a.ui.Focused() != "" {
+			t.Fatalf("it does not show the version, or %q looks chosen", a.ui.Focused())
+		}
+		a.ui.KeyDown(fluidui.KeyEscape, false)
+		wait(t, a, "it to close", gone)
+	}
+	a.openSettings()
+	settle(t, a)
+	a.openAbout()
+	settle(t, a)
+	if !shows(a, "Version dev") {
+		t.Error("it does not open over the settings")
+	}
+}
+
 func TestTheSidebarShowsTheVersion(t *testing.T) {
 	defer func(before string) { version = before }(version)
 	for given, want := range map[string]string{"dev": "version dev", "v0.1.2": "v0.1.2"} {
@@ -555,8 +625,8 @@ func TestTheSidebarOpensDefinitionsAndCalls(t *testing.T) {
 	wait(t, a, "the tables", func() bool { return len(a.known(c.ID)) == 1 })
 	view := a.known(c.ID)[0].Tables[0]
 	for _, item := range a.sidebar.tableMenu(a.connections[0], "main", view) {
-		if item.label == "Show definition" {
-			item.do()
+		if item.Label == "Show definition" {
+			item.Do()
 		}
 	}
 	wait(t, a, "the definition", func() bool { return a.active().SQL == "CREATE VIEW v AS SELECT 1 AS x;" })
@@ -706,8 +776,8 @@ func TestLoadingTheSidebarCanBeCancelled(t *testing.T) {
 	a.schemas[c.ID] = &schemaState{ready: true, schemas: []db.Schema{{Name: "main"}}}
 	a.loadSchema(c.ID)
 	for _, item := range a.sidebar.connectionMenu(a.connections[0], a.connections) {
-		if item.label == "Cancel loading" {
-			item.do()
+		if item.Label == "Cancel loading" {
+			item.Do()
 		}
 	}
 	stopped("the menu")

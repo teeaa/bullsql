@@ -83,13 +83,8 @@ func run() error {
 		m.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(*application.Context) { open() })
 	}
 	addAbout := func(m *application.Menu) {
-		m.Add("About BullSQL").OnClick(func(*application.Context) {
-			if w, ok := wails.Window.GetByName("about"); ok {
-				w.Focus()
-			} else if err := backend.about(); err != nil {
-				onMain(func() { main.fail(err) })()
-			}
-		})
+		open := onMain(main.openAbout)
+		m.Add("About BullSQL").OnClick(func(*application.Context) { open() })
 	}
 	menu := wails.NewMenu()
 	if runtime.GOOS == "darwin" {

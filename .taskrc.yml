@@ -1,0 +1,4 @@
+remote:
+  trusted-hosts: [raw.githubusercontent.com]
+  # A version never changes, so its files can stay cached.
+  cache-expiry: 8760h

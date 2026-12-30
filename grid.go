@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dustin/go-humanize"
+	"github.com/teeaa/wails-shared/draw"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
 
@@ -79,20 +80,19 @@ type grid struct {
 	widths        []float64
 	resized       map[int]float64 // widths that were dragged
 	numbers       []bool
-	x, y          float64 // scrolled by
+	down, right   draw.Scrollbar
 	size          fluidui.ElementSize
 	narrow        bool // the toolbar only has room for icons
 	hoverRow      int
 	hoverColumn   int
-	drag          gridDrag
+	drag          *columnDrag // while a column is made wider or narrower
 	clicks        doubleClick
 }
 
-type gridDrag struct {
-	kind   string // column, down or right
+type columnDrag struct {
 	column int
 	from   float64 // of the pointer
-	start  float64 // of what is dragged
+	start  float64 // the width
 }
 
 func newGrid(s *screen, id, title string, result *db.ResultView) *grid {
@@ -214,13 +214,16 @@ func (g *grid) left(column int) float64 {
 
 // Geometry. The header and the row numbers stay in place while the cells scroll.
 
-func (g *grid) most() (x, y float64) {
-	return max(0, g.left(len(g.widths))+barWidth-g.size.Width), max(0, float64(len(g.result.Rows)+1)*g.rowHeight()+barWidth-g.size.Height)
+// fit tells the scrollbars how large the cells and the view of them are.
+func (g *grid) fit() {
+	g.down.Resize(float64(len(g.result.Rows))*g.rowHeight(), g.size.Height-g.rowHeight()-barWidth)
+	g.right.Resize(g.left(len(g.widths))-g.gutter(), g.size.Width-g.gutter()-barWidth)
 }
 
 func (g *grid) scrollTo(x, y float64) {
-	mostX, mostY := g.most()
-	g.x, g.y = min(max(x, 0), mostX), min(max(y, 0), mostY)
+	g.fit()
+	g.right.ScrollTo(x)
+	g.down.ScrollTo(y)
 }
 
 // at finds what is under a point. The row is -1 for the header, and either is -2 for none. A column of -1 is the row numbers.
@@ -228,14 +231,14 @@ func (g *grid) at(x, y float64) (row, column int) {
 	row, column = -2, -2
 	if y < g.rowHeight() {
 		row = -1
-	} else if i := int((y - g.rowHeight() + g.y) / g.rowHeight()); i < len(g.result.Rows) {
+	} else if i := int((y - g.rowHeight() + g.down.Offset) / g.rowHeight()); i < len(g.result.Rows) {
 		row = i
 	}
 	if x < g.gutter() {
 		return row, -1
 	}
 	for i := range g.widths {
-		if left := g.left(i) - g.x; x >= left && x < left+g.widths[i] {
+		if left := g.left(i) - g.right.Offset; x >= left && x < left+g.widths[i] {
 			column = i
 		}
 	}
@@ -246,7 +249,7 @@ func (g *grid) at(x, y float64) (row, column int) {
 func (g *grid) border(x, y float64) int {
 	if y < g.rowHeight() && x > g.gutter()+edge {
 		for i := range g.widths {
-			if right := g.left(i+1) - g.x; x > right-edge && x < right+edge {
+			if right := g.left(i+1) - g.right.Offset; x > right-edge && x < right+edge {
 				return i
 			}
 		}
@@ -256,33 +259,23 @@ func (g *grid) border(x, y float64) int {
 
 // bars returns the handles of the scrollbars, empty where everything fits.
 func (g *grid) bars() (down, right fluidui.Rect) {
-	mostX, mostY := g.most()
-	if track := g.size.Height - g.rowHeight() - barWidth; mostY > 0 && track > 0 {
-		h := max(24, track*track/(track+mostY))
-		down = fluidui.Rect{X: g.size.Width - barWidth, Y: g.rowHeight() + (track-h)*g.y/mostY, W: barWidth, H: h}
+	g.fit()
+	if start, length := g.down.Handle(); length > 0 {
+		down = fluidui.Rect{X: g.size.Width - barWidth, Y: g.rowHeight() + start, W: barWidth, H: length}
 	}
-	if track := g.size.Width - g.gutter() - barWidth; mostX > 0 && track > 0 {
-		w := max(24, track*track/(track+mostX))
-		right = fluidui.Rect{X: g.gutter() + (track-w)*g.x/mostX, Y: g.size.Height - barWidth, W: w, H: barWidth}
+	if start, length := g.right.Handle(); length > 0 {
+		right = fluidui.Rect{X: g.gutter() + start, Y: g.size.Height - barWidth, W: length, H: barWidth}
 	}
 	return down, right
 }
 
 func (g *grid) reveal(row, column int) {
-	x, y := g.x, g.y
-	if top := float64(row) * g.rowHeight(); top < y {
-		y = top
-	} else if bottom := top + 2*g.rowHeight() + barWidth; bottom > y+g.size.Height {
-		y = bottom - g.size.Height
-	}
+	g.fit()
+	top := float64(row) * g.rowHeight()
+	g.down.Reveal(top, top+g.rowHeight())
 	if column >= 0 && column < len(g.widths) {
-		if left := g.left(column) - g.gutter(); left < x {
-			x = left
-		} else if right := g.left(column+1) + barWidth; right > x+g.size.Width {
-			x = min(left, right-g.size.Width)
-		}
+		g.right.Reveal(g.left(column)-g.gutter(), g.left(column+1)-g.gutter())
 	}
-	g.scrollTo(x, y)
 }
 
 // The toolkit calls these.
@@ -293,7 +286,7 @@ func (g *grid) Measure(c fluidui.ElementConstraints) fluidui.ElementSize {
 
 func (g *grid) Layout(size fluidui.ElementSize) {
 	g.size = size
-	g.scrollTo(g.x, g.y)
+	g.scrollTo(g.right.Offset, g.down.Offset)
 	if narrow := size.Width < 720; narrow != g.narrow {
 		g.narrow = narrow
 		g.post(g.drawTools)
@@ -305,14 +298,14 @@ func (g *grid) Paint(r *fluidui.Renderer, c fluidui.CustomPaintContext) {
 	t := r.Theme
 	faint, chosen := t.Border, t.Ring
 	faint.A, chosen.A = uint8(int(faint.A)*6/10), 51
-	end := b.X + min(g.left(len(g.widths))-g.x, b.W)
+	end := b.X + min(g.left(len(g.widths))-g.right.Offset, b.W)
 	cells := fluidui.Rect{X: b.X + gutter, Y: b.Y + height, W: max(0, end-b.X-gutter), H: b.H - height}
-	first := int(g.y / height)
-	last := min(len(g.result.Rows), int((g.y+b.H)/height)+1)
-	top := func(row int) float64 { return b.Y + height + float64(row)*height - g.y }
+	first := int(g.down.Offset / height)
+	last := min(len(g.result.Rows), int((g.down.Offset+b.H)/height)+1)
+	top := func(row int) float64 { return b.Y + height + float64(row)*height - g.down.Offset }
 	eachColumn := func(do func(i int, x, w float64)) {
 		for i, w := range g.widths {
-			if x := b.X + g.left(i) - g.x; x < b.X+b.W && x+w > cells.X {
+			if x := b.X + g.left(i) - g.right.Offset; x < b.X+b.W && x+w > cells.X {
 				do(i, x, w)
 			}
 		}
@@ -412,9 +405,9 @@ func (g *grid) HandleEvent(ctx fluidui.CustomElementContext, e fluidui.CustomEle
 	defer ctx.Invalidate()
 	switch e.Kind {
 	case fluidui.CustomWheel:
-		x, y := g.x, g.y
-		g.scrollTo(g.x+e.DeltaX, g.y+e.DeltaY)
-		return x != g.x || y != g.y
+		x, y := g.right.Offset, g.down.Offset
+		g.scrollTo(g.right.Offset+e.DeltaX, g.down.Offset+e.DeltaY)
+		return x != g.right.Offset || y != g.down.Offset
 	case fluidui.CustomPointerLeave:
 		g.hoverRow, g.hoverColumn = -2, -2
 	case fluidui.CustomPointer:
@@ -432,23 +425,21 @@ func (g *grid) pointer(ctx fluidui.CustomElementContext, p fluidui.PointerEvent)
 		ctx.Focus()
 		g.press(p)
 	case fluidui.PointerMove:
-		mostX, mostY := g.most()
-		down, right := g.bars()
-		switch g.drag.kind {
-		case "column":
+		switch {
+		case g.drag != nil:
 			g.widths[g.drag.column] = max(40, g.drag.start+p.X-g.drag.from)
 			g.resized[g.drag.column] = g.widths[g.drag.column]
-			g.scrollTo(g.x, g.y)
-		case "down":
-			g.scrollTo(g.x, g.drag.start+(p.Y-g.drag.from)*mostY/max(1, g.size.Height-g.rowHeight()-barWidth-down.H))
-		case "right":
-			g.scrollTo(g.drag.start+(p.X-g.drag.from)*mostX/max(1, g.size.Width-g.gutter()-barWidth-right.W), g.y)
+			g.scrollTo(g.right.Offset, g.down.Offset)
+		case g.down.Dragging:
+			g.down.Drag(p.Y - g.rowHeight())
+		case g.right.Dragging:
+			g.right.Drag(p.X - g.gutter())
 		default:
 			g.hoverRow, g.hoverColumn = g.at(p.X, p.Y)
 			g.cursor(g.border(p.X, p.Y) >= 0)
 		}
 	default:
-		g.drag = gridDrag{}
+		g.drag, g.down.Dragging, g.right.Dragging = nil, false, false
 	}
 }
 
@@ -465,19 +456,19 @@ func (g *grid) press(p fluidui.PointerEvent) {
 	down, right := g.bars()
 	switch {
 	case down.Contains(p.X, p.Y):
-		g.drag = gridDrag{kind: "down", from: p.Y, start: g.y}
+		g.down.Press(p.Y - g.rowHeight())
 		return
 	case right.Contains(p.X, p.Y):
-		g.drag = gridDrag{kind: "right", from: p.X, start: g.x}
+		g.right.Press(p.X - g.gutter())
 		return
 	case g.border(p.X, p.Y) >= 0:
 		i := g.border(p.X, p.Y)
-		g.drag = gridDrag{kind: "column", column: i, from: p.X, start: g.widths[i]}
+		g.drag = &columnDrag{column: i, from: p.X, start: g.widths[i]}
 		return
 	}
 	row, column := g.at(p.X, p.Y)
 	switch {
-	case row == -1 && column >= 0 && g.onSort != nil && p.X > g.left(column+1)-g.x-sortWidth:
+	case row == -1 && column >= 0 && g.onSort != nil && p.X > g.left(column+1)-g.right.Offset-sortWidth:
 		g.onSort(g.result.Columns[column].Name)
 	case row == -1 && column >= 0:
 		g.pickColumn(column, p.Modifiers)
@@ -562,7 +553,7 @@ func (g *grid) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 	case (key == fluidui.KeyContextMenu || key == fluidui.KeyF10 && mods.Shift) && last >= 0:
 		b, _ := g.ui.Bounds(g.id)
 		g.reveal(g.rows.head, g.column)
-		g.must(g.ui.OpenContextMenu(g.id+"-menu", b.X+g.left(g.column)-g.x+10, b.Y+float64(g.rows.head+1)*g.rowHeight()-g.y+10))
+		g.must(g.ui.OpenContextMenu(g.id+"-menu", b.X+g.left(g.column)-g.right.Offset+10, b.Y+float64(g.rows.head+1)*g.rowHeight()-g.down.Offset+10))
 	default:
 		return false
 	}
@@ -574,7 +565,7 @@ func (g *grid) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 func (g *grid) announce() {
 	if g.rows.head < len(g.result.Rows) && g.column < len(g.result.Columns) {
 		text := orNull(g.text(g.rows.head)[g.column])
-		g.ui.Announce("Row " + humanize.Comma(int64(g.firstRow+g.rows.head)) + ", " + g.result.Columns[g.column].Name + ": " + shorten(text, func(string) bool { return true }))
+		g.ui.Announce("Row " + humanize.Comma(int64(g.firstRow+g.rows.head)) + ", " + g.result.Columns[g.column].Name + ": " + draw.Shorten(text, func(string) bool { return true }))
 	}
 }
 
@@ -597,19 +588,19 @@ func (g *grid) menu(x, y float64) []menuItem {
 		if column >= 0 {
 			g.column = column
 			items = append(items,
-				menuItem{label: "Copy value", disabled: g.result.Rows[row][column] == nil, do: func() { g.copyText(orNull(g.result.Whole(row, column)), "Copied the value") }},
-				menuItem{label: "Show whole value", do: func() { g.showValue(row, column) }})
+				menuItem{Label: "Copy value", Disabled: g.result.Rows[row][column] == nil, Do: func() { g.copyText(orNull(g.result.Whole(row, column)), "Copied the value") }},
+				menuItem{Label: "Show whole value", Do: func() { g.showValue(row, column) }})
 		}
-		items = append(items, menuItem{label: "Modify…", do: func() { g.modify(row) }})
+		items = append(items, menuItem{Label: "Modify…", Do: func() { g.modify(row) }})
 	}
 	if row >= -1 && column >= 0 {
 		if row >= 0 {
 			items = append(items, menuItem{})
 		}
 		name := g.result.Columns[column].Name
-		items = append(items, menuItem{label: "Select column", do: func() { g.pickColumn(column, fluidui.Modifiers{}) }})
+		items = append(items, menuItem{Label: "Select column", Do: func() { g.pickColumn(column, fluidui.Modifiers{}) }})
 		if g.onSort != nil {
-			items = append(items, menuItem{label: "Sort by " + name, do: func() { g.onSort(name) }})
+			items = append(items, menuItem{Label: "Sort by " + name, Do: func() { g.onSort(name) }})
 		}
 	}
 	return items
@@ -677,7 +668,7 @@ func (s *screen) editRow(resultID string, row int, fields []db.Field, onSaved fu
 		}
 		was := "NULL"
 		if v := fields[i].Value; v != nil {
-			was = cmp.Or(shorten(*v, func(t string) bool { return len(t) < 80 }), "empty text")
+			was = cmp.Or(draw.Shorten(*v, func(t string) bool { return len(t) < 80 }), "empty text")
 		}
 		input := id + "-" + strconv.Itoa(i)
 		s.setText(input+"-was", "Was: "+was)

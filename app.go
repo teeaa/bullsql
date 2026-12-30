@@ -49,18 +49,24 @@ func newApp(b *Backend) *app {
 	return a
 }
 
-// showDamaged tells about files that could not be read. It is posted, because the window has no size yet when it starts.
+// showDamaged tells about files that were damaged or could not be read.
 func (a *app) showDamaged() {
-	damaged := a.b.Damaged()
-	if damaged == nil {
+	a.warn(a.b.Damaged(), "Some of your saved data is damaged",
+		"BullSQL started without these files and moved them aside. To restore one, quit BullSQL, repair the file and give it its old name back.")
+	a.warn(a.b.Unreadable(), "Some of your saved data could not be read",
+		"BullSQL started without these files. It does not save to them, so that they stay as they are, and what you change in them is lost when you quit. Fix the problem below and start BullSQL again.")
+}
+
+// warn shows problem, if there is one. It is posted, because the window has no size yet when it starts.
+func (a *app) warn(problem error, title, description string) {
+	if problem == nil {
 		return
 	}
 	a.post(func() {
-		a.dialog(dialogOptions{title: "Some of your saved data is damaged", width: 672, stay: true, focus: fmt.Sprintf("dialog%d-close", a.dialogs+1),
-			description: "BullSQL started without these files and moved them aside. To restore one, quit BullSQL, repair the file and give it its old name back."},
+		a.dialog(dialogOptions{title: title, width: 672, stay: true, focus: fmt.Sprintf("dialog%d-close", a.dialogs+1), description: description},
 			func(id string, closeDialog func()) []fluidui.Element {
 				return []fluidui.Element{
-					a.problem(id+"-files", damaged.Error()),
+					a.problem(id+"-files", problem.Error()),
 					buttons(fluidui.Button("Close").ID(id + "-close").OnClick(closeDialog)),
 				}
 			})

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dustin/go-humanize"
+	"github.com/teeaa/wails-shared/menus"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -160,9 +161,9 @@ func (q *queryTab) drawBar() {
 		bar = append(bar, q.connectButton("connect-"+id, c))
 	} else {
 		run := fluidui.Button("Run").ID("run-" + id).Icon("play").WithTooltip(runKeys(false)).OnClick(func() { q.run(false) })
-		more := dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Default}, []menuItem{
-			{label: "Run selection or query", shortcut: runKeys(false), do: func() { q.run(false) }},
-			{label: "Run all queries", shortcut: runKeys(true), do: func() { q.run(true) }},
+		more := menus.Dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Default}, []menuItem{
+			{Label: "Run selection or query", Shortcut: runKeys(false), Do: func() { q.run(false) }},
+			{Label: "Run all queries", Shortcut: runKeys(true), Do: func() { q.run(true) }},
 		}).ID("ways-" + id).Icon("chevron-down").AccessibleName("More ways to run")
 		group := fluidui.NewButtonGroup(fluidui.ButtonGroupOptions{}, run, more).NoShrink()
 		if fill, ok := colors[c.Color]; ok { // the button has the colour of the database it is about to touch
@@ -346,7 +347,7 @@ func (s *screen) messages(id string, messages []message, fill bool) fluidui.Elem
 	}
 	list := fluidui.NewScrollArea(fluidui.ScrollAreaProps{}, fluidui.FlexColumn(rows...).Gap(4).Padding(6, 12).Fluid().NoShrink()).ID(id).AccessibleName("Messages").Fluid()
 	menu := func(float64, float64) []menuItem {
-		return []menuItem{{label: "Copy messages", do: func() { s.copyText(strings.Join(all, "\n"), "Copied the messages") }}}
+		return []menuItem{{Label: "Copy messages", Do: func() { s.copyText(strings.Join(all, "\n"), "Copied the messages") }}}
 	}
 	if fill {
 		return s.contextMenu(id+"-menu", menu, list.Grow(1).MinHeight(fluidui.Px(0))).Fluid().Grow(1).MinHeight(fluidui.Px(0))
@@ -355,7 +356,8 @@ func (s *screen) messages(id string, messages []message, fill bool) fluidui.Elem
 	for _, m := range messages {
 		height += 20 * (1 + strings.Count(m.text, "\n") + len(m.text)/140)
 	}
-	return fluidui.FlexColumn(fluidui.NewSeparator(), s.contextMenu(id+"-menu", menu, list.Height(fluidui.Px(float64(min(height+8, 128)))))).
+	tall := fluidui.Px(float64(min(height+8, 128)))
+	return fluidui.FlexColumn(fluidui.NewSeparator(), s.contextMenu(id+"-menu", menu, list.Height(tall)).Basis(tall)).
 		Fluid().NoShrink().Background(fluidui.Solid(fluidui.ColorSidebar))
 }
 

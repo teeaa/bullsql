@@ -4,16 +4,15 @@ package store
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/teeaa/wails-shared/files"
 	"github.com/zalando/go-keyring"
 
 	"bullsql/internal/db"
@@ -54,12 +53,16 @@ type Settings struct {
 
 type Store struct {
 	dir string
-	// Damaged says which files Open could not read and where it moved them, or is nil.
+	// Damaged says which files did not hold what they should and where Open moved them, or is nil.
 	Damaged error
+	// Unreadable says which files Open could not read, or is nil. They may be fine, so nothing is saved to them.
+	Unreadable error
 	// OnError reports a failed background save.
 	OnError func(error)
 	// OnUse reports that another connection became the last one used.
 	OnUse func()
+
+	unreadable []string // the names of those files
 
 	mu          sync.Mutex
 	connections []db.Connection
@@ -74,9 +77,9 @@ func Open(dir string) (*Store, error) {
 	}
 	s := &Store{dir: dir, OnError: func(error) {}, OnUse: func() {}, connections: []db.Connection{}, tabs: Tabs{Tabs: []Tab{}},
 		settings: Settings{Theme: "system", Density: "compact", FontSize: 13, SyntaxTheme: "default", RowLimit: 1000, PageSize: 1000, ConfirmRisky: true, ConnectionSort: "user"}}
-	if err := errors.Join(load(s, "connections.json", &s.connections), load(s, "settings.json", &s.settings), load(s, "tabs.json", &s.tabs)); err != nil {
-		return nil, err
-	}
+	load(s, "connections.json", &s.connections)
+	load(s, "settings.json", &s.settings)
+	load(s, "tabs.json", &s.tabs)
 	for i := range s.connections {
 		// Older versions saved no time, but kept connections in the order they were added.
 		if s.connections[i].Created == 0 {
@@ -86,56 +89,30 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-// load leaves into as it is if the file is missing or damaged. A damaged file is moved away, as the next save would overwrite it.
-func load[T any](s *Store, name string, into *T) error {
-	path := filepath.Join(s.dir, name)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+// load leaves into as it is if the file is missing, damaged or unreadable. A damaged file is moved away, as the next save would overwrite it.
+func load[T any](s *Store, name string, into *T) {
+	err := files.LoadJSON(filepath.Join(s.dir, name), into)
+	if damage, ok := errors.AsType[*files.DamagedError](err); ok {
+		s.Damaged = errors.Join(s.Damaged, damage)
+	} else if err != nil {
+		s.Unreadable = errors.Join(s.Unreadable, err)
+		s.unreadable = append(s.unreadable, name)
 	}
-	if err != nil {
-		return err
+}
+
+// writable returns an error for a file that Open could not read, as saving could replace one that is fine.
+func (s *Store) writable(name string) error {
+	if slices.Contains(s.unreadable, name) {
+		return fmt.Errorf("%s could not be read, so nothing is saved to it. Fix that and start BullSQL again", name)
 	}
-	before := *into
-	damage := json.Unmarshal(data, into)
-	if damage == nil {
-		return nil
-	}
-	*into = before // it can be half filled
-	aside := path + ".damaged"
-	for i := 2; ; i++ { // an earlier one may still wait to be repaired
-		if _, err := os.Lstat(aside); errors.Is(err, fs.ErrNotExist) {
-			break
-		} else if err != nil {
-			return err
-		}
-		aside = fmt.Sprintf("%s.damaged-%d", path, i)
-	}
-	if err := os.Rename(path, aside); err != nil {
-		return fmt.Errorf("%s is damaged (%w) and could not be moved away: %w", path, damage, err)
-	}
-	s.Damaged = errors.Join(s.Damaged, fmt.Errorf("%s: %w", aside, damage))
 	return nil
 }
 
 func (s *Store) write(name string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	if err := s.writable(name); err != nil {
 		return err
 	}
-	path := filepath.Join(s.dir, name)
-	f, err := os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync() // or a power cut can leave the new name on an empty file
-	}
-	if err := errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return files.SaveJSON(filepath.Join(s.dir, name), v)
 }
 
 func (s *Store) Connections() []db.Connection {
@@ -156,6 +133,9 @@ func (s *Store) Connection(id string) (db.Connection, error) {
 // SaveConnection adds or replaces a connection. A nil password keeps the stored one.
 // Replacing keeps the times, because the caller's copy may be out of date.
 func (s *Store) SaveConnection(c db.Connection, password *string) error {
+	if err := s.writable("connections.json"); err != nil {
+		return err // before the password is stored
+	}
 	if password != nil {
 		if err := setPassword(c.ID, *password); err != nil {
 			return fmt.Errorf("could not save the password in the keychain: %w", err)
@@ -283,6 +263,9 @@ func (s *Store) SaveTabs(t Tabs) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tabs = t
+	if s.writable("tabs.json") != nil {
+		return // the user knows since the start, and this runs on every change
+	}
 	if s.timer == nil {
 		s.timer = time.AfterFunc(saveDelay, func() {
 			if err := s.Flush(); err != nil {

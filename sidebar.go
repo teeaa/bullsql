@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/teeaa/wails-shared/menus"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
 
@@ -92,7 +93,7 @@ func (b *sidebar) build() fluidui.Element {
 		).Height(fluidui.Px(36)).Align(fluidui.AlignCenter).Gap(4).Padding(0, 4, 0, 8).NoShrink().Fluid(),
 		fluidui.NewSeparator(),
 		b.contextMenu("connection-menu", b.menuAt, list).Fluid().Grow(1).MinHeight(fluidui.Px(0)).WithFlex(fluidui.FlexStyle{
-			Direction: fluidui.Column, Grow: 1, Shrink: 1, Width: fluidui.Percent(100), MinHeight: fluidui.Px(0), Padding: fluidui.Edges{Top: 4, Left: 4}}),
+			Direction: fluidui.Column, Grow: 1, Shrink: 1, Basis: fluidui.Px(0), Width: fluidui.Percent(100), MinHeight: fluidui.Px(0), Padding: fluidui.Edges{Top: 4, Left: 4}}),
 		fluidui.FlexColumn().ID("sidebar-note").Fluid().NoShrink(),
 	).Background(fluidui.Solid(fluidui.ColorSidebar))
 }
@@ -156,7 +157,7 @@ func (b *sidebar) refresh() {
 func (b *sidebar) drawTools() {
 	var items []menuItem
 	for _, sort := range [][2]string{{"user", "Manual order"}, {"created", "Date added"}, {"used", "Last used"}} {
-		items = append(items, menuItem{label: sort[1], kind: fluidui.MenuRadio, checked: b.settings.ConnectionSort == sort[0], do: func() {
+		items = append(items, menuItem{Label: sort[1], Kind: fluidui.MenuRadio, Checked: b.settings.ConnectionSort == sort[0], Do: func() {
 			b.changeSettings(func(s *store.Settings) { s.ConnectionSort = sort[0] })
 		}})
 	}
@@ -169,7 +170,7 @@ func (b *sidebar) drawTools() {
 	}
 	b.fill("sidebar-tools", fluidui.FlexRow(
 		columns,
-		dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Ghost}, items).ID("sort-connections").Icon("arrow-up-down").Size(28, 28).AccessibleName("Sort connections").WithTooltip("Sort connections"),
+		menus.Dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Ghost}, items).ID("sort-connections").Icon("arrow-up-down").Size(28, 28).AccessibleName("Sort connections").WithTooltip("Sort connections"),
 		iconButton("add-connection", "Add connection", lucide.Plus, func() { b.editConnection(db.Connection{}) }),
 	))
 }
@@ -372,11 +373,11 @@ func (b *sidebar) functionRows(c db.Connection, s db.Schema, filter string, dept
 	}
 	for _, f := range s.Functions {
 		define := func() { b.openDefinition(c, f.Kind, s.Name, f.Name, f.ID) }
-		items := []menuItem{{label: "Show definition", do: define}}
+		items := []menuItem{{Label: "Show definition", Do: define}}
 		choose := define
 		if f.Call != "" {
 			choose = func() { b.openQuery(c.ID, f.Call) }
-			items = append([]menuItem{{label: "Call this " + f.Kind, do: choose}}, items...)
+			items = append([]menuItem{{Label: "Call this " + f.Kind, Do: choose}}, items...)
 		}
 		b.rows = append(b.rows, sideRow{depth: depth + 1, text: f.Name, detail: f.Args, icon: lucide.SquareFunction,
 			choose: choose, menu: func() []menuItem { return items }})
@@ -632,16 +633,16 @@ func (b *sidebar) tableMenu(c db.Connection, schema string, t db.Table) []menuIt
 		query = "Query this view"
 	}
 	items := []menuItem{
-		{label: "Open", do: func() { b.openTable(c.ID, schema, t.Name) }},
-		{label: query, do: func() { b.openQuery(c.ID, tableQuery(c, schema, t.Name)) }},
+		{Label: "Open", Do: func() { b.openTable(c.ID, schema, t.Name) }},
+		{Label: query, Do: func() { b.openQuery(c.ID, tableQuery(c, schema, t.Name)) }},
 	}
 	if t.View {
-		items = append(items, menuItem{label: "Show definition", do: func() { b.openDefinition(c, db.View, schema, t.Name, "") }})
+		items = append(items, menuItem{Label: "Show definition", Do: func() { b.openDefinition(c, db.View, schema, t.Name, "") }})
 	}
 	if !t.View && !e.noTransfer {
 		items = append(items, menuItem{},
-			menuItem{label: "Export…", do: func() { b.transferDialog(transferTarget{c, schema, t.Name}, true) }},
-			menuItem{label: "Import into this table…", do: func() { b.transferDialog(transferTarget{c, schema, t.Name}, false) }})
+			menuItem{Label: "Export…", Do: func() { b.transferDialog(transferTarget{c, schema, t.Name}, true) }},
+			menuItem{Label: "Import into this table…", Do: func() { b.transferDialog(transferTarget{c, schema, t.Name}, false) }})
 	}
 	return items
 }
@@ -660,50 +661,50 @@ func tableQuery(c db.Connection, schema, table string) string {
 
 func (b *sidebar) connectionMenu(c db.Connection, siblings []db.Connection) []menuItem {
 	e, closed := engineOf(c.Engine), !b.b.Connected(c.ID)
-	look := []menuItem{{label: "None", kind: fluidui.MenuRadio, checked: c.Color == "", do: func() { b.change(c, func(c *db.Connection) { c.Color = "" }) }}}
+	look := []menuItem{{Label: "None", Kind: fluidui.MenuRadio, Checked: c.Color == "", Do: func() { b.change(c, func(c *db.Connection) { c.Color = "" }) }}}
 	for _, name := range colorNames {
-		look = append(look, menuItem{label: strings.ToUpper(name[:1]) + name[1:], kind: fluidui.MenuRadio, checked: c.Color == name, icons: swatch(name),
-			do: func() { b.change(c, func(c *db.Connection) { c.Color = name }) }})
+		look = append(look, menuItem{Label: strings.ToUpper(name[:1]) + name[1:], Kind: fluidui.MenuRadio, Checked: c.Color == name, Icon: lucide.Circle, IconOptions: swatch(name),
+			Do: func() { b.change(c, func(c *db.Connection) { c.Color = name }) }})
 	}
-	look = append(look, menuItem{}, menuItem{label: "Emphasise with a frame and banner", kind: fluidui.MenuCheckbox, checked: c.Emphasize, disabled: c.Color == "",
-		do: func() { b.change(c, func(c *db.Connection) { c.Emphasize = !c.Emphasize }) }})
-	items := []menuItem{{label: "Colour", children: look}, {}, {label: "New query", do: func() { b.openQuery(c.ID, "") }}}
+	look = append(look, menuItem{}, menuItem{Label: "Emphasise with a frame and banner", Kind: fluidui.MenuCheckbox, Checked: c.Emphasize, Disabled: c.Color == "",
+		Do: func() { b.change(c, func(c *db.Connection) { c.Emphasize = !c.Emphasize }) }})
+	items := []menuItem{{Label: "Colour", Children: look}, {}, {Label: "New query", Do: func() { b.openQuery(c.ID, "") }}}
 	if e.designer != nil {
-		items = append(items, menuItem{label: "New table", disabled: closed, do: func() { b.openTable(c.ID, b.schemaForNew(c), "") }})
+		items = append(items, menuItem{Label: "New table", Disabled: closed, Do: func() { b.openTable(c.ID, b.schemaForNew(c), "") }})
 	}
 	if !e.noTransfer {
 		items = append(items, menuItem{},
-			menuItem{label: "Export…", disabled: closed, do: func() { b.transferDialog(transferTarget{c: c}, true) }},
-			menuItem{label: "Import…", disabled: closed, do: func() { b.transferDialog(transferTarget{c: c}, false) }})
+			menuItem{Label: "Export…", Disabled: closed, Do: func() { b.transferDialog(transferTarget{c: c}, true) }},
+			menuItem{Label: "Import…", Disabled: closed, Do: func() { b.transferDialog(transferTarget{c: c}, false) }})
 	}
 	if b.settings.ConnectionSort == "user" {
 		i := slices.IndexFunc(siblings, func(o db.Connection) bool { return o.ID == c.ID })
 		items = append(items, menuItem{},
-			menuItem{label: "Move up", disabled: i == 0, do: func() { b.move(c.ID, siblings[i-1].ID, false) }},
-			menuItem{label: "Move down", disabled: i == len(siblings)-1, do: func() { b.move(c.ID, siblings[i+1].ID, true) }})
+			menuItem{Label: "Move up", Disabled: i == 0, Do: func() { b.move(c.ID, siblings[i-1].ID, false) }},
+			menuItem{Label: "Move down", Disabled: i == len(siblings)-1, Do: func() { b.move(c.ID, siblings[i+1].ID, true) }})
 	}
 	hide := "Hide connection"
 	if c.Hidden {
 		hide = "Unhide connection"
 	}
-	power := menuItem{label: "Disconnect", do: func() { b.disconnect(c) }}
+	power := menuItem{Label: "Disconnect", Do: func() { b.disconnect(c) }}
 	if closed {
-		power = menuItem{label: "Connect", do: func() { b.connect(c.ID) }}
+		power = menuItem{Label: "Connect", Do: func() { b.connect(c.ID) }}
 	}
-	reload := menuItem{label: "Refresh", disabled: closed, do: func() { b.loadSchema(c.ID) }}
+	reload := menuItem{Label: "Refresh", Disabled: closed, Do: func() { b.loadSchema(c.ID) }}
 	if state := b.schemas[c.ID]; state != nil && state.loading {
-		power.disabled = closed
-		reload = menuItem{label: "Cancel loading", do: func() { b.cancelSchema(c.ID) }}
+		power.Disabled = closed
+		reload = menuItem{Label: "Cancel loading", Do: func() { b.cancelSchema(c.ID) }}
 	}
 	return append(items, menuItem{}, power, reload,
-		menuItem{label: "Edit connection…", do: func() { b.editConnection(c) }},
-		menuItem{label: "Clone connection", do: func() { b.clone(c) }},
-		menuItem{label: hide, do: func() { b.change(c, func(c *db.Connection) { c.Hidden = !c.Hidden }) }},
-		menuItem{label: "Delete connection…", danger: true, do: func() { b.deleteConnection(c) }})
+		menuItem{Label: "Edit connection…", Do: func() { b.editConnection(c) }},
+		menuItem{Label: "Clone connection", Do: func() { b.clone(c) }},
+		menuItem{Label: hide, Do: func() { b.change(c, func(c *db.Connection) { c.Hidden = !c.Hidden }) }},
+		menuItem{Label: "Delete connection…", Danger: true, Do: func() { b.deleteConnection(c) }})
 }
 
-func swatch(color string) fluidui.IconSlots {
-	return fluidui.IconSlots{Leading: lucide.Circle, Options: fluidui.IconOptions{Color: colors[color], StrokeWidth: 6}}
+func swatch(color string) fluidui.IconOptions {
+	return fluidui.IconOptions{Color: colors[color], StrokeWidth: 6}
 }
 
 // schemaForNew is where a new table goes.

@@ -1,103 +1,34 @@
 version: '3'
 
+# Building, testing and releasing come from wails-shared. This file has only what BullSQL needs for itself.
+
 vars:
-  APP_NAME: "bullsql"
-  BIN_DIR: "bin"
-  # Target OS for build/package/run. Defaults to the host OS, and is overridden
-  # by `wails3 build GOOS=...` (or the GOOS env var) for cross-compilation. The
-  # tasks below dispatch to the matching platform Taskfile via this variable.
-  GOOS: '{{.GOOS | default OS}}'
-  # Run from source, so everyone lints with the same version.
-  GOLANGCI_VERSION: v2.16.0
+  APP_NAME: bullsql
 
 includes:
-  common: ./build/Taskfile.yml
-  windows: ./build/windows/Taskfile.yml
-  darwin: ./build/darwin/Taskfile.yml
-  linux: ./build/linux/Taskfile.yml
+  shared:
+    taskfile: '{{.WAILS_SHARED | default "https://raw.githubusercontent.com/teeaa/wails-shared/v0.0.1"}}/taskfiles/app.yml'
+    dir: .
+    flatten: true
+    excludes: ['build:win']
 
 tasks:
-  default:
-    cmds:
-      - task --list
-
-  build:
-    desc: Builds the application
-    cmds:
-      - task: "{{.GOOS}}:build"
-
-  package:
-    desc: Packages a production build of the application
-    cmds:
-      - task: "{{.GOOS}}:package"
-
-  release:mac:
-    desc: Builds the macOS app of a pushed tag and adds it to that GitHub release. Takes VERSION=v0.3.0
-    platforms: [darwin]
-    requires:
-      vars: [VERSION]
-    vars:
-      # A clone of the tag, because setting the version changes tracked files and local edits must not get in.
-      CLONE: "{{.BIN_DIR}}/release"
-      ZIP: "{{.BIN_DIR}}/bullsql-darwin-arm64.zip"
+  build:win:
+    desc: Builds the Windows app (x64). Needs Windows and a C compiler, because DuckDB uses cgo
     preconditions:
-      - sh: gh auth status
-        msg: "Install the GitHub command line tool and sign in first: brew install gh, then gh auth login"
-      - sh: gh release view "{{.VERSION}}"
-        msg: "GitHub has no release {{.VERSION}} yet. Push the tag and wait for the Release workflow, which creates it."
-    cmds:
-      - rm -rf "{{.CLONE}}" "{{.ZIP}}" "{{.ZIP}}.sha256"
-      - defer: rm -rf "{{.CLONE}}"
-      - git clone --quiet --depth 1 --branch "{{.VERSION}}" "$(git remote get-url origin)" "{{.CLONE}}"
-      # Finder reads this version. It allows only numbers, so v1.2.0-beta becomes 1.2.0.
-      - |
-        set -e
-        cd "{{.CLONE}}"
-        number="{{trimPrefix "v" .VERSION}}"
-        sed -i.bak "s/^  version: .*/  version: \"${number%%-*}\"/" build/config.yml
-        wails3 task common:update:build-assets
-        wails3 task darwin:package ARCH=arm64 VERSION="{{.VERSION}}"
-      - ditto -c -k --keepParent "{{.CLONE}}/bin/bullsql.app" "{{.ZIP}}"
-      # Inside the folder, so that the file names the app without a path.
-      - cd "{{.BIN_DIR}}" && shasum -a 256 "$(basename "{{.ZIP}}")" > "$(basename "{{.ZIP}}").sha256"
-      - gh release upload "{{.VERSION}}" "{{.ZIP}}" "{{.ZIP}}.sha256" --clobber
-
-  run:
-    desc: Runs the application
-    cmds:
-      - task: "{{.GOOS}}:run"
-
-  dev:
-    desc: Runs the application in development mode
-    cmds:
-      - wails3 dev -config ./build/config.yml
-
-  shot:
-    desc: Draws the first window to bin/shot.png without opening it. Takes `-- --dark --width 800`
+      - sh: '{{eq OS "windows"}}'
+        msg: "The Windows app can only be built on Windows. The Release workflow on GitHub does that."
     env:
-      WAILS_EXP_FLUIDUI: "1"
+      CGO_ENABLED: "1"
+      GOARCH: '{{.ARCH | default "amd64"}}'
     cmds:
-      - wails3 shot --out {{.BIN_DIR}}/shot.png {{.CLI_ARGS}}
-
-  install:msix:tools:
-    summary: Installs tools required for Windows MSIX packaging
-    cmds:
-      - task: windows:install:msix:tools
-
-  setup:docker:
-    summary: Builds Docker image for cross-compilation (~800MB download)
-    cmds:
-      - task: common:setup:docker
-
-  lint:
-    desc: Lints the code. Takes golangci-lint arguments, such as `-- ./internal/store`
-    cmds:
-      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_VERSION}} run {{.CLI_ARGS}}
-
-  test:
-    desc: Runs the tests that need no database server. Takes go test arguments, such as `-- -run TestSplit`
-    cmds:
-      - go test ./... {{.CLI_ARGS}}
+      - task: common:go:mod:tidy
+      - task: common:generate:icons
+      - defer: powershell Remove-Item *.syso
+      - task: windows:generate:syso
+        vars:
+          ARCH: '{{.ARCH}}'
+      - go build -buildvcs=false {{if eq .DEV "true"}}-gcflags=all="-l"{{else}}-tags production -trimpath -ldflags="-w -s -H windowsgui{{if .VERSION}} -X main.version={{.VERSION}}{{end}}"{{end}} -o "bin/{{.APP_NAME}}.exe"
 
   test:db:
     desc: Runs the tests against every database, in containers of their own
@@ -110,11 +41,6 @@ tasks:
       - defer: docker compose -p bullsql-test down -v
       - docker compose -p bullsql-test up -d --wait
       - go test -count=1 ./... {{.CLI_ARGS}}
-
-  tidy:
-    desc: Updates go.mod and go.sum to what the code imports
-    cmds:
-      - task: common:go:mod:tidy
 
   db-up:
     desc: Creates and starts the test databases in docker-compose.yml
