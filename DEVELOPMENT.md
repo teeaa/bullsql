@@ -4,7 +4,7 @@
 
 BullSQL is written in Go with [Wails 3](https://v3.wails.io). Its interface uses FluidUI, the experimental toolkit in Wails that draws on the GPU, so there is no web frontend. [WAILS3_2-MIGRATION.md](WAILS3_2-MIGRATION.md) explains how it works and what to watch out for.
 
-You need Go 1.27, a C compiler (DuckDB is written in C++), [Task](https://taskfile.dev), and the Wails command line tool:
+You need Go 1.27, a C compiler (DuckDB is written in C++), [Task](https://taskfile.dev) 3.53.1 or newer, and the Wails command line tool:
 
 ```bash
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
@@ -18,7 +18,7 @@ task dev
 task package
 ```
 
-`task dev` runs the app and reloads it as you edit. `task package` writes `bin/bullsql.app`. Run `task` to list every command. Both show `dev` as the version in About BullSQL, unless you pass one, as in `task package VERSION=v0.0.1`.
+`task dev` runs the app and reloads it as you edit. `task package` writes `bin/bullsql.app`. Run `task` to list every command. Most of them come from [wails-shared](https://github.com/teeaa/wails-shared), which Task downloads the first time. Both show `dev` as the version in About BullSQL, unless you pass one, as in `task package VERSION=v0.0.1`.
 
 ## Sample databases
 
@@ -58,7 +58,11 @@ task test:db
 task lint
 ```
 
-`task test:db` also tests against real servers. It starts throwaway databases in Docker and removes them afterwards. They use the same ports as the sample databases, so run `task db-stop` first.
+```bash
+task check
+```
+
+`task check` updates `go.mod`, then runs `go vet`, the linter and the tests. `task test:db` also tests against real servers. It starts throwaway databases in Docker and removes them afterwards. They use the same ports as the sample databases, so run `task db-stop` first.
 
 ## See it without clicking
 
@@ -81,7 +85,9 @@ BULLSQL_DATA_DIR=/tmp/bullsql WAILS_FLUIDUI_MCP=127.0.0.1:7799 ./bin/bullsql
 task release:mac VERSION=v0.3.0
 ```
 
-This builds the tag as it is on GitHub, not your working copy. It needs the GitHub command line tool: run `brew install gh`, then `gh auth login` once. Running it again replaces the file. Both steps also publish a `.sha256` file with the checksum of the app.
+This builds the tag as it is on GitHub, not your working copy. It needs the GitHub command line tool: run `brew install gh`, then `gh auth login` once. It never replaces a file that is already published, so if one is wrong, release a new version. Both steps also publish a `.sha256` file with the checksum of the app.
+
+Don't use `task release`: it also builds the Windows app, which works only on Windows.
 
 For a test release, tag a commit on any branch with a hyphen in the version, such as `v0.3.0-test1`. GitHub marks it as a pre-release, so it does not become the latest version.
 

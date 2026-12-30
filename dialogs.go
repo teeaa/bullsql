@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/teeaa/wails-shared/about"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
 
@@ -574,21 +574,21 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 
 const homePage = "https://github.com/teeaa/bullsql"
 
-func (b *Backend) about() error {
-	s := newScreen(b)
-	icon, err := bitmap(iconFile)
-	if err != nil {
-		return err
+func (a *app) openAbout() {
+	if _, ok := a.ui.Lookup("about"); ok {
+		return
 	}
-	content := fluidui.FlexColumn(
-		fluidui.NewImage(fluidui.ImageProps{Image: icon}).Size(160, 160),
-		fluidui.Text("BullSQL").FontSize(18).Weight(600),
-		fluidui.Text("A desktop client for your databases"),
-		fluidui.Text("Version "+b.Version()).Muted(),
-		fluidui.Button(homePage).ID("home").Variant(fluidui.Link).OnClick(func() {
-			s.work(func() error { return application.Get().Browser.OpenURL(homePage) }, nil)
-		}),
-	).Center().Gap(6)
-	_, err = s.open(application.FluidUIWindowOptions{Name: "about", Title: "About BullSQL", Width: 380, Height: 400, DisableResize: true, UseApplicationMenu: true}, content, func() {})
-	return err
+	a.must(a.ui.AddTree(about.Dialog(about.Info{
+		Icon: iconFile, Name: "BullSQL", Description: "A desktop client for your databases", Version: version,
+		LinkText: "BullSQL on GitHub", URL: homePage, OnError: a.fail,
+	}).ID("about").OnOpenChange(func(open bool) {
+		if !open {
+			a.post(func() {
+				a.remove("about")
+				a.hideRing()
+			})
+		}
+	})))
+	a.must(a.ui.OpenOverlay("about"))
+	a.ui.Blur() // or its first control would look chosen
 }

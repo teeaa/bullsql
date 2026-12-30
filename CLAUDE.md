@@ -13,6 +13,8 @@ Run everything through the `Taskfile`. Do not call `go`, `golangci-lint` or `doc
 | `task shot` | Draws the first window to `bin/shot.png` without opening it |
 | `task package` | Builds `bin/bullsql.app` |
 | `task release:mac VERSION=v0.3.0` | Builds the macOS app of a pushed tag and **publishes it** to that GitHub release |
+| `task check` | `tidy`, `vet`, `lint` and `test`. Stops at the first that fails |
+| `task vet` | go vet |
 | `task lint` | golangci-lint |
 | `task test` | go test, SQLite and DuckDB only |
 | `task test:db` | The tests against every engine, in containers it removes afterwards |
@@ -27,6 +29,15 @@ task test -- -run TestSplit
 
 - `test:db` uses the same ports as `db-up`, so run `task db-stop` first.
 - Do not run `lint -- --fix`: it "corrects" text inside test strings and does not add the imports its changes need.
+
+## Shared code
+
+Building, testing and releasing come from wails-shared, and so do the Go packages `files`, `dialogs`, `menus`, `about`, `draw` and `uitest`. Before you change any of them, or add something another Wails app could use, read https://raw.githubusercontent.com/teeaa/wails-shared/v0.0.1/README.md
+
+- Run everything through `task`; `task --list` shows the commands. Do not use `wails3 build`, `wails3 package` or `wails3 task`.
+- `Taskfile.yml` has only what this app needs for itself. Do not copy shared tasks into it.
+- Never run `task release`, `task release:mac` or `task release:win`. They publish the app.
+- Do not change the version of wails-shared unless asked.
 
 ## Layout
 

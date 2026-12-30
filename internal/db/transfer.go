@@ -9,39 +9,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	safefiles "github.com/teeaa/wails-shared/files" // the tests have a variable called files
 )
 
 // writeFile replaces path only once write has succeeded, so a failed or
 // cancelled export never leaves half a file or destroys an older one.
-func writeFile(path string, write func(io.Writer) error) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".bullsql-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			f.Close()
-			os.Remove(f.Name())
-		}
-	}()
-	w := bufio.NewWriterSize(f, 1<<20)
-	if err = write(w); err != nil {
-		return err
-	}
-	if err = w.Flush(); err != nil {
-		return err
-	}
-	if err = f.Chmod(0o644); err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+func writeFile(path string, write func(io.Writer) error) error {
+	return safefiles.Write(path, 0o644, write)
 }
 
 // WriteCSV saves a result that is already loaded.

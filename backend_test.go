@@ -264,15 +264,6 @@ func TestShutdownSavesTabs(t *testing.T) {
 	}
 }
 
-func TestIgnoreCancel(t *testing.T) {
-	if err := ignoreCancel(errors.New("dialog Cancelled by user")); err != nil {
-		t.Errorf("a dismissed dialog is not an error: %v", err)
-	}
-	if ignoreCancel(errors.New("disk full")) == nil {
-		t.Error("a real error was hidden")
-	}
-}
-
 func TestVersion(t *testing.T) {
 	b, before := &Backend{}, version
 	defer func() { version = before }()

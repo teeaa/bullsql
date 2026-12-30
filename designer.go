@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/teeaa/wails-shared/menus"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
 
@@ -273,7 +274,7 @@ func (d *designer) columnPicker(id, label string, options []string, value *[]str
 		if name == "" {
 			continue
 		}
-		items = append(items, menuItem{label: name, kind: fluidui.MenuCheckbox, checked: slices.Contains(*value, name), do: func() {
+		items = append(items, menuItem{Label: name, Kind: fluidui.MenuCheckbox, Checked: slices.Contains(*value, name), Do: func() {
 			if i := slices.Index(*value, name); i >= 0 {
 				*value = slices.Delete(*value, i, i+1)
 			} else {
@@ -283,7 +284,7 @@ func (d *designer) columnPicker(id, label string, options []string, value *[]str
 			d.changed()
 		}})
 	}
-	return dropdown(text(), fluidui.DropdownMenuProps{Variant: fluidui.Outline, Disabled: len(items) == 0}, items).ID(id).AccessibleName(label).Fluid()
+	return menus.Dropdown(text(), fluidui.DropdownMenuProps{Variant: fluidui.Outline, Disabled: len(items) == 0}, items).ID(id).AccessibleName(label).Fluid()
 }
 
 func (d *designer) names() []string {

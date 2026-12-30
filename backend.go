@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/teeaa/wails-shared/dialogs"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -303,8 +304,11 @@ func (b *Backend) SaveTabs(tabs store.Tabs) { b.store.SaveTabs(tabs) }
 func (b *Backend) Settings() store.Settings            { return b.store.Settings() }
 func (b *Backend) SaveSettings(s store.Settings) error { return b.store.SaveSettings(s) }
 
-// Damaged says which files could not be read at startup, or is nil.
+// Damaged says which files were damaged at startup and moved aside, or is nil.
 func (b *Backend) Damaged() error { return b.store.Damaged }
+
+// Unreadable says which files could not be read at startup, or is nil.
+func (b *Backend) Unreadable() error { return b.store.Unreadable }
 
 // Version is "dev" unless the build was given one.
 func (b *Backend) Version() string { return strings.TrimPrefix(version, "v") }
@@ -694,10 +698,9 @@ func sometimes(progress func(int64)) func(int64) {
 
 // ChooseFile returns "" if the user backs out.
 func (b *Backend) ChooseFile() (string, error) {
-	path, err := application.Get().Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+	return dialogs.OpenFile(application.OpenFileDialogOptions{
 		CanChooseFiles: true, ShowHiddenFiles: true, Window: application.Get().Window.Current(),
-	}).PromptForSingleSelection()
-	return path, ignoreCancel(err)
+	})
 }
 
 // CreateDatabaseFile makes an empty database. SQLite and DuckDB treat an empty file as one.
@@ -718,16 +721,7 @@ func (b *Backend) CreateDatabaseFile(name string) (string, error) {
 }
 
 func saveDialog(name string) (string, error) {
-	path, err := application.Get().Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
+	return dialogs.SaveFile(application.SaveFileDialogOptions{
 		Filename: strings.ReplaceAll(name, "/", "-"), CanCreateDirectories: true, AllowOtherFileTypes: true, Window: application.Get().Window.Current(),
-	}).PromptForSingleSelection()
-	return path, ignoreCancel(err)
-}
-
-// ignoreCancel: some platforms report a dismissed dialog as an error.
-func ignoreCancel(err error) error {
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "cancel") {
-		return nil
-	}
-	return err
+	})
 }

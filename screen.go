@@ -11,8 +11,9 @@ import (
 	"image/png"
 	"strings"
 	"sync/atomic"
-	"unicode"
 
+	"github.com/teeaa/wails-shared/draw"
+	"github.com/teeaa/wails-shared/menus"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/fluidui"
 	"github.com/wailsapp/wails/v3/pkg/fluidui/lucide"
@@ -244,11 +245,7 @@ func (s *screen) dialog(o dialogOptions, draw func(id string, closeDialog func()
 				s.must(s.ui.CloseOverlay(id)) // this gives the focus back, removing it does not
 				s.remove(id)
 			}
-			// The toolkit draws a ring around whatever gets the focus back. Focusing it again without one
-			// keeps the focus, and the next key press shows the ring.
-			focused := s.ui.Focused()
-			s.ui.Blur()
-			s.ui.RestoreFocus(focused)
+			s.hideRing()
 		})
 		if o.onClose != nil {
 			o.onClose()
@@ -275,6 +272,14 @@ func (s *screen) dialog(o dialogOptions, draw func(id string, closeDialog func()
 		s.must(s.ui.Focus(o.focus))
 	}
 	return func() { s.post(show) }
+}
+
+// hideRing is for when a dialog has closed: the toolkit draws a ring around whatever gets the focus back. Focusing it
+// again without one keeps the focus, and the next key press shows the ring.
+func (s *screen) hideRing() {
+	focused := s.ui.Focused()
+	s.ui.Blur()
+	s.ui.RestoreFocus(focused)
 }
 
 func buttons(row ...fluidui.Element) fluidui.Element {
@@ -544,38 +549,13 @@ func mark(c db.Connection, icon lucide.Icon) fluidui.Element {
 
 // drawText draws one line in the middle of b, cut off with an ellipsis where it does not fit. It returns the width used.
 func drawText(r *fluidui.Renderer, b fluidui.Rect, text string, size float64, weight int, ink color.Color) float64 {
-	text = shorten(text, func(t string) bool {
+	text = draw.Shorten(text, func(t string) bool {
 		w, _ := r.Measure(t, size, weight)
 		return w <= b.W
 	})
 	w, h := r.Measure(text, size, weight)
 	r.Text(fluidui.Rect{X: b.X, Y: b.Y + (b.H-h)/2, W: max(b.W, w), H: h}, text, size, weight, ink, false)
 	return w
-}
-
-// shorten cuts text to the longest part that fits with an ellipsis after it. Line breaks become spaces.
-func shorten(text string, fits func(string) bool) string {
-	const most = 500 // far more than any width holds, so that huge values are not measured
-	runes := []rune(text)
-	cut := len(runes) > most
-	runes = runes[:min(len(runes), most)]
-	for i, r := range runes {
-		if unicode.IsControl(r) {
-			runes[i] = ' '
-		}
-	}
-	if !cut && fits(string(runes)) {
-		return string(runes)
-	}
-	low, high := 0, len(runes) // low fits
-	for low < high {
-		if middle := (low + high + 1) / 2; fits(string(runes[:middle]) + "…") {
-			low = middle
-		} else {
-			high = middle - 1
-		}
-	}
-	return string(runes[:low]) + "…"
 }
 
 // iconButton shows only an icon. The label is its tooltip and its name for screen readers.
@@ -659,7 +639,7 @@ func checkbox(id, label string, checked bool, onChange func(bool), disabled ...b
 func (s *screen) suggestInput(id, name, value string, options []string, onChange func(string)) fluidui.Element {
 	var items []menuItem
 	for _, o := range options {
-		items = append(items, menuItem{label: o, do: func() {
+		items = append(items, menuItem{Label: o, Do: func() {
 			if w, ok := s.ui.Lookup(id); ok {
 				w.Text = o
 			}
@@ -668,7 +648,7 @@ func (s *screen) suggestInput(id, name, value string, options []string, onChange
 	}
 	return fluidui.FlexRow(
 		fluidui.NewInput(fluidui.InputProps{Value: value, OnChange: onChange}).ID(id).AccessibleName(name).Grow(1).MinWidth(fluidui.Px(0)),
-		dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Ghost, Disabled: len(items) == 0}, items).ID(id+"-options").Icon("chevron-down").AccessibleName("Suggestions for "+name).NoShrink(),
+		menus.Dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Ghost, Disabled: len(items) == 0}, items).ID(id+"-options").Icon("chevron-down").AccessibleName("Suggestions for "+name).NoShrink(),
 	).Align(fluidui.AlignCenter).Fluid()
 }
 

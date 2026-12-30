@@ -185,14 +185,14 @@ func (e *editor) menu(x, y float64) []menuItem {
 		return "Ctrl+" + key
 	}
 	return []menuItem{
-		{label: "Cut", shortcut: keys("X"), disabled: from == to, do: func() { e.must(e.ui.Cut(e.id)) }},
-		{label: "Copy", shortcut: keys("C"), disabled: from == to, do: func() { e.must(e.ui.Copy(e.id)) }},
-		{label: "Paste", shortcut: keys("V"), do: func() { e.must(e.ui.Paste(e.id)) }},
+		{Label: "Cut", Shortcut: keys("X"), Disabled: from == to, Do: func() { e.must(e.ui.Cut(e.id)) }},
+		{Label: "Copy", Shortcut: keys("C"), Disabled: from == to, Do: func() { e.must(e.ui.Copy(e.id)) }},
+		{Label: "Paste", Shortcut: keys("V"), Do: func() { e.must(e.ui.Paste(e.id)) }},
 		{},
-		{label: "Format Query", do: func() { e.format(db.FormatQuery) }},
-		{label: "Format Case", do: func() { e.format(db.FormatCase) }},
+		{Label: "Format Query", Do: func() { e.format(db.FormatQuery) }},
+		{Label: "Format Case", Do: func() { e.format(db.FormatCase) }},
 		{},
-		{label: "Select All", shortcut: keys("A"), do: func() { e.must(e.ui.SetSelection(e.id, 0, len([]rune(e.text)))) }},
+		{Label: "Select All", Shortcut: keys("A"), Do: func() { e.must(e.ui.SetSelection(e.id, 0, len([]rune(e.text)))) }},
 	}
 }
 

@@ -152,6 +152,44 @@ func TestDamagedFilesAreMovedAside(t *testing.T) {
 	}
 }
 
+func TestFilesThatCannotBeReadAreNotReplaced(t *testing.T) {
+	keyring.MockInit()
+	secret := "hunter2"
+	for name, save := range map[string]func(*Store) error{
+		"connections.json": func(s *Store) error { return s.SaveConnection(db.Connection{ID: "new"}, &secret) },
+		"settings.json":    func(s *Store) error { return s.SaveSettings(s.Settings()) },
+		"tabs.json":        nil, // saved in the background
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, name)
+		if err := os.Mkdir(path, 0o700); err != nil { // reading a folder fails, for every user and on every system
+			t.Fatal(err)
+		}
+		s := open(t, dir)
+		if s.Unreadable == nil || !strings.Contains(s.Unreadable.Error(), path) || s.Damaged != nil {
+			t.Errorf("%s: reported %v, damaged %v", name, s.Unreadable, s.Damaged)
+		}
+		if save != nil {
+			if err := save(s); err == nil || !strings.Contains(err.Error(), "start BullSQL again") {
+				t.Errorf("%s: saving gave %v", name, err)
+			}
+		}
+		if got, _ := s.Password("new"); got != "" {
+			t.Errorf("%s: a password was kept for a connection that was not saved", name)
+		}
+		s.SaveTabs(Tabs{Tabs: []Tab{{ID: "new"}}})
+		if err := s.Flush(); err != nil { // it would be reported again and again while the user types
+			t.Errorf("%s: saving the tabs gave %v", name, err)
+		}
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			t.Errorf("%s was replaced", name)
+		}
+		if got := len(open(t, dir).Tabs().Tabs) == 1; got != (name != "tabs.json") {
+			t.Errorf("%s: tabs saved: %v", name, got)
+		}
+	}
+}
+
 func TestTabsAreSavedInTheBackground(t *testing.T) {
 	dir := t.TempDir()
 	s := open(t, dir)
