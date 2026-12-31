@@ -33,6 +33,9 @@ type app struct {
 	strip   *tabStrip
 	split   map[string]float64 // how wide the panels were before the sidebar was hidden
 
+	settingsID string // the dialog with the settings
+	notifyAsks int    // how often notifications were turned on or off
+
 	drafts atomic.Bool // some table has changes that were not applied
 	sure   atomic.Bool // the user agreed to quit
 }

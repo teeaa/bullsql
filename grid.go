@@ -87,6 +87,7 @@ type grid struct {
 	hoverColumn   int
 	drag          *columnDrag // while a column is made wider or narrower
 	clicks        doubleClick
+	modifying     bool // while it reads the row to modify
 }
 
 type columnDrag struct {
@@ -644,16 +645,29 @@ func (g *grid) focus() {
 }
 
 func (g *grid) modify(row int) {
-	var fields []db.Field
-	g.work(func() (err error) {
-		fields, err = g.b.EditRow(context.Background(), g.result.ID, row)
-		return err
-	}, func() {
-		g.editRow(g.result.ID, row, fields, func(result *db.ResultView) {
-			g.result, g.texts = result, nil
-			g.say("Saved the change")
-		}, g.focus)
-	})
+	if g.modifying {
+		return
+	}
+	g.modifying = true
+	id := g.result.ID
+	go func() {
+		fields, err := g.b.EditRow(context.Background(), id, row)
+		g.post(func() {
+			g.modifying = false
+			_, shown := g.ui.Lookup(g.id)
+			if _, gone := g.b.Result(id); gone != nil || !shown { // closed or replaced in the meantime
+				return
+			}
+			if err != nil {
+				g.fail(err)
+				return
+			}
+			g.editRow(id, row, fields, func(result *db.ResultView) {
+				g.result, g.texts = result, nil
+				g.say("Saved the change")
+			}, g.focus)
+		})
+	}()
 }
 
 // editRow edits one row. Nothing reaches the database before the commit button is pressed.

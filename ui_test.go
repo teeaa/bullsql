@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -454,6 +455,54 @@ func TestEditingARowCommitsOnlyWhatChanged(t *testing.T) {
 	}
 	if shown := page().grid.result.Text(0); shown[1] != nil || *shown[3] != *row[2] {
 		t.Errorf("the grid still shows the old row: %v", shown)
+	}
+}
+
+func TestModifyingARowTwiceOrAfterItWent(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	runSQL(t, b, "setup", c.ID, "INSERT INTO t VALUES (1)")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	wait(t, a, "the rows", func() bool { return page.grid != nil })
+	g := page.grid
+	g.modify(0)
+	g.modify(0)
+	wait(t, a, "the row", func() bool { return !g.modifying })
+	if a.dialogs != 1 {
+		t.Errorf("it opened %d forms", a.dialogs)
+	}
+	g.modify(0)
+	b.ReleaseResults([]string{g.result.ID}) // as when the table is loaded again, before the answer is handled
+	wait(t, a, "the answer", func() bool { return !g.modifying })
+	if a.dialogs != 1 || shows(a, "no longer") {
+		t.Error("it opened a form for rows that were replaced, or complained about them")
+	}
+}
+
+func TestSettingsOpenOnce(t *testing.T) {
+	b, _ := newTestBackend(t)
+	b.notifyErr = errors.New("not here")
+	a := openApp(t, b)
+	a.openSettings()
+	settle(t, a)
+	a.openSettings()
+	if a.dialogs != 1 {
+		t.Errorf("%d dialogs are open", a.dialogs)
+	}
+	// Turning it off again before the system answered.
+	a.must(a.ui.Focus("dialog1-notify"))
+	a.ui.KeyDown(fluidui.KeySpace, false)
+	a.ui.KeyDown(fluidui.KeySpace, false)
+	if a.notifyAsks != 2 {
+		t.Fatalf("it was turned on and off %d times", a.notifyAsks)
+	}
+	time.Sleep(50 * time.Millisecond)
+	settle(t, a)
+	if a.settings.Notify || shows(a, "Notifications do not work here") {
+		t.Error("an answer that came late still counted")
 	}
 }
 

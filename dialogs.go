@@ -292,6 +292,10 @@ func (s *screen) colorPicker(id string, c *db.Connection, changed func()) fluidu
 // Settings
 
 func (a *app) openSettings() {
+	if _, open := a.ui.Lookup(a.settingsID); open { // the shortcut also works then
+		return
+	}
+	a.settingsID = fmt.Sprintf("dialog%d", a.dialogs+1)
 	set := func(change func(*store.Settings)) { a.changeSettings(change) }
 	a.dialog(dialogOptions{title: "Settings", description: "Changes are saved right away.", width: 460}, func(id string, _ func()) []fluidui.Element {
 		row := func(name, label, hint string, control fluidui.Element) fluidui.Element {
@@ -346,12 +350,17 @@ func (a *app) openSettings() {
 			group("Queries",
 				tick("-risky", "Warn before risky queries", "UPDATE or DELETE without WHERE, DROP, TRUNCATE, and importing SQL files", s.ConfirmRisky, func(on bool) { set(func(s *store.Settings) { s.ConfirmRisky = on }) }),
 				tick("-notify", "Notify when long queries finish", "After 10 seconds or more, while BullSQL is in the background", s.Notify, func(on bool) {
+					a.notifyAsks++
+					ask := a.notifyAsks
 					go func() { // the system may ask first
 						var err error
 						if on {
 							err = a.b.AllowNotifications()
 						}
 						a.post(func() {
+							if ask != a.notifyAsks { // it was changed again while the system asked
+								return
+							}
 							if err != nil {
 								a.fail(err)
 								if w, ok := a.ui.Lookup(id + "-notify"); ok {
@@ -452,6 +461,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 				name = req.Tables[0]
 			}
 			redraw()
+			file := path // the input still works until it is drawn again
 			progress := func(n int64) {
 				unit := "row"
 				if !export && format == "sql" {
@@ -468,7 +478,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 				if export {
 					saved, err = s.b.Export(context.Background(), c.ID, name, req, progress)
 				} else {
-					err = s.b.Import(context.Background(), c.ID, path, req, progress)
+					err = s.b.Import(context.Background(), c.ID, file, req, progress)
 				}
 				s.post(func() {
 					running = false
@@ -543,7 +553,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 			out = append(out, field("Table", s.suggestInput(id+"-table", "Table", table, options, func(text string) {
 				table = text
 				s.enable(id+"-start", ready())
-			})))
+			}, running)))
 		} else if export && at != everySchema && len(options) > 0 {
 			label := func() string {
 				if len(tables) == 0 {
