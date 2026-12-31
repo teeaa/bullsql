@@ -46,6 +46,8 @@ func TestFormatCase(t *testing.T) {
 	for _, tc := range []struct{ engine, in, want string }{
 		{Postgres, "select a -- from here\n, 'select', \"order\",  t.order\n\nfrom t   order  by Name;\n", "SELECT a -- from here\n, 'select', \"order\",  t.order\n\nFROM t   ORDER  BY Name;\n"},
 		{MySQL, "delimiter ;;\nselect 1;;", "delimiter ;;\nSELECT 1;;"},
+		{Dynamo, "select email, data from \"shop-users\" where age > 3 and country = 'or' or name is not null", "SELECT email, data FROM \"shop-users\" WHERE age > 3 AND country = 'or' OR name IS NOT NULL"},
+		{Dynamo, "case when a then b else c end", "CASE WHEN a THEN b ELSE c END"},
 	} {
 		if got, err := FormatCase(tc.engine, tc.in); err != nil || got != tc.want {
 			t.Errorf("got %q %v, want %q", got, err, tc.want)
