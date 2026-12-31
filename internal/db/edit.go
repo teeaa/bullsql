@@ -329,23 +329,36 @@ func sourceTable(engine, stmt string) []string {
 			t = slices.Concat(t[:1], t[3:])
 		}
 	}
+	var columns [][]string
 	for first := true; first || is(","); first = false {
 		t = t[1:] // SELECT or a comma
-		if name(true) == nil {
+		column := name(true)
+		if column == nil {
 			return nil
 		}
+		columns = append(columns, column)
 	}
 	if !is("FROM") {
 		return nil
 	}
 	t = t[1:]
 	table := name(false)
+	owner := table // what may stand before a column
 	after := []string{"WHERE", "ORDER", "LIMIT", "OFFSET", "FETCH", "FOR"}
 	if len(t) > 0 && !is(after...) { // an alias
 		if is("AS") {
 			t = t[1:]
 		}
-		if name(false) == nil {
+		if owner = name(false); owner == nil {
+			return nil
+		}
+	}
+	if engines[engine].syntax.dotsNest {
+		owner = nil
+	}
+	for _, column := range columns { // s.a may also be field a of column s
+		before := column[:len(column)-1]
+		if len(before) > len(owner) || !slices.EqualFunc(before, owner[len(owner)-len(before):], strings.EqualFold) {
 			return nil
 		}
 	}

@@ -197,6 +197,13 @@ func TestSourceTable(t *testing.T) {
 		{MySQL, "select * from `a``b`.T limit 5", "a`b|T"},
 		{SQLite, "select [id], `x` from \"t\" -- join b", "t"},
 		{Dynamo, `SELECT * FROM "shop-users" WHERE email = 'a'`, "shop-users"},
+		{Dynamo, `SELECT pk, "a.b" FROM "t"`, "t"},
+		{Dynamo, `SELECT pk, a.b FROM "t"`, ""},
+		{Dynamo, `SELECT pk, t.b FROM "t"`, ""},
+		{DuckDB, "select id, s.a from t", ""},
+		{DuckDB, "select id, t.s.a from t", ""},
+		{DuckDB, "select id, T.a, main.t.b from main.t", "main|t"},
+		{Postgres, "select t.id from t u", ""},
 		{SQLServer, "select [a]]b], c from [my db].[a]]b] with_alias where c = N'x'", "my db|a]b"},
 		{SQLServer, "select top 5 * from t", "t"},
 		{SQLServer, "select top (5) a.* from dbo.t a order by id", "dbo|t"},
@@ -440,6 +447,25 @@ func TestUpdateDynamoItem(t *testing.T) {
 	}
 	if _, err := s.UpdateRow(t.Context(), r, 0, []Change{{2, text("1")}}); !errors.Is(err, errStale) {
 		t.Errorf("an old item must not overwrite a newer one: %v", err)
+	}
+	if _, err := s.UpdateRow(t.Context(), r, 1, []Change{{2, text("8")}}); !errors.Is(err, errStale) {
+		t.Errorf("a cell that was empty must not overwrite a newer value: %v", err)
+	}
+	if fields, err := s.Fields(t.Context(), r, 1); err != nil || fields[4].Locked != "" || fields[5].Locked == "" {
+		t.Errorf("%v %+v", err, fields)
+	}
+	if _, err := s.UpdateRow(t.Context(), r, 1, []Change{{5, text("[]")}}); err == nil || errors.Is(err, errStale) {
+		t.Errorf("an empty cell in a column of lists: %v", err)
+	}
+	run(t, s, `INSERT INTO "edit-test" VALUE {'pk': 'b', 'sk': 1, 'v': 1}`)
+	run(t, s, `INSERT INTO "edit-test" VALUE {'pk': 'b', 'sk': 2, 'v': 'x'}`)
+	run(t, s, `INSERT INTO "edit-test" VALUE {'pk': 'b', 'sk': 3, 'v': null, 'w': null}`)
+	mixed := run(t, s, `SELECT pk, sk, v, w FROM "edit-test" WHERE pk = 'b'`)
+	if fields, err := s.Fields(t.Context(), mixed, 2); err != nil || fields[2].Locked == "" || fields[3].Locked != "" {
+		t.Errorf("%v %+v", err, fields)
+	}
+	if _, err := s.UpdateRow(t.Context(), mixed, 2, []Change{{3, text("new")}}); err != nil { // NULL, not missing
+		t.Error(err)
 	}
 	for _, bad := range []Change{{0, text("b")}, {2, text("abc")}, {4, text("yes")}, {5, text("[]")}} {
 		if _, err := s.UpdateRow(t.Context(), r, 0, []Change{bad}); err == nil || errors.Is(err, errStale) {

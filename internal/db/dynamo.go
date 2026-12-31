@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,7 +27,7 @@ import (
 var dynamoSyntax = syntax{
 	reserved: standardReserved, words: standardWords,
 	tokens:    tokenRE([]string{dashComment, blockComment}, []string{plainString}, []string{quotedName}),
-	backticks: true,
+	backticks: true, dotsNest: true,
 }
 
 // dynamoConn is its own Session: DynamoDB keeps no state between requests.
@@ -380,16 +381,26 @@ func (d *dynamoConn) source(ctx context.Context, r *Result) (table string, keys 
 	return path[0], keys, err
 }
 
-func dynamoLocked(keys []int) func(int, any) string {
-	return func(column int, value any) string {
-		if slices.Contains(keys, column) {
-			return "DynamoDB cannot change the key of an item"
-		}
-		if _, nested := value.(json.RawMessage); nested {
-			return "Lists, maps and sets can only be changed with a query"
-		}
-		return ""
+// dynamoKind returns a value of the type that new text for a cell gets, or why the cell cannot be edited.
+func dynamoKind(r *Result, keys []int, column int, value any) (like any, locked string) {
+	if slices.Contains(keys, column) {
+		return nil, "DynamoDB cannot change the key of an item"
 	}
+	like = value
+	if value == nil { // an empty cell takes the type the column has elsewhere
+		for _, row := range r.Rows {
+			if like == nil {
+				like = row[column]
+			}
+			if row[column] != nil && reflect.TypeOf(row[column]) != reflect.TypeOf(like) {
+				return nil, "This column holds values of several types, so an empty one can only be changed with a query"
+			}
+		}
+	}
+	if _, nested := like.(json.RawMessage); nested {
+		return nil, "Lists, maps and sets can only be changed with a query"
+	}
+	return like, ""
 }
 
 func (d *dynamoConn) Fields(ctx context.Context, r *Result, row int) ([]Field, error) {
@@ -397,7 +408,10 @@ func (d *dynamoConn) Fields(ctx context.Context, r *Result, row int) ([]Field, e
 	if err != nil {
 		return nil, err
 	}
-	return r.fields(row, keys, dynamoLocked(keys))
+	return r.fields(row, keys, func(column int, value any) string {
+		_, locked := dynamoKind(r, keys, column, value)
+		return locked
+	})
 }
 
 // dynamoValue gives text the type of the value it replaces.
@@ -446,20 +460,16 @@ func (d *dynamoConn) UpdateRow(ctx context.Context, r *Result, row int, changes 
 		if c.Column < 0 || c.Column >= len(old) {
 			return nil, fmt.Errorf("column %d is not in this result", c.Column)
 		}
-		name, like := r.Columns[c.Column].Name, old[c.Column]
-		if why := dynamoLocked(keys)(c.Column, like); why != "" {
-			return nil, fmt.Errorf("%s: %s.", name, why)
+		name := r.Columns[c.Column].Name
+		like, locked := dynamoKind(r, keys, c.Column, old[c.Column])
+		if locked != "" {
+			return nil, fmt.Errorf("%s: %s.", name, locked)
 		}
-		if like != nil { // fails if someone else changed it since
-			if err := match(c.Column); err != nil {
-				return nil, err
-			}
-		}
-		for _, other := range r.Rows { // an empty cell takes the type the column has elsewhere
-			if like != nil {
-				break
-			}
-			like = other[c.Column]
+		// Fails if someone else changed it since.
+		if old[c.Column] == nil {
+			where = append(where, "("+quote(c.Column)+" IS MISSING OR "+quote(c.Column)+" IS NULL)")
+		} else if err := match(c.Column); err != nil {
+			return nil, err
 		}
 		var v types.AttributeValue = &types.AttributeValueMemberNULL{Value: true}
 		if c.Value != nil {

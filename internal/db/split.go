@@ -41,6 +41,7 @@ type syntax struct {
 	reserved    string         // words that FormatCase writes in capitals
 	words       string         // more words to suggest
 	lowersNames bool           // names without quotes become lower case, and names compare exactly
+	dotsNest    bool           // a.b is always field b of a, never column b of table a
 	// risk replaces the rules of SQL in Risk, for engines without it.
 	risk func(stmt string) string
 	// changesSchema does the same for changesSchema.
