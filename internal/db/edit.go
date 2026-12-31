@@ -199,14 +199,21 @@ func changesSchema(engine, stmt string) bool {
 	})
 }
 
+// escapeSequences are those of E'text' that matter to Risk. A \r ends a comment just as \n does.
+var escapeSequences = strings.NewReplacer("''", "'", `\'`, "'", `\\`, `\`, `\n`, "\n", `\r`, "\n", `\t`, "\t", `\f`, "\f")
+
 // content is the text inside a string.
 func (t token) content() string {
 	if t.text[0] == '$' {
 		tag := t.text[:strings.IndexByte(t.text[1:], '$')+2]
 		return strings.TrimSuffix(t.text[len(tag):], tag)
 	}
-	_, text, _ := strings.Cut(t.text, "'") // after the E of E'text'
-	return strings.ReplaceAll(strings.TrimSuffix(text, "'"), "''", "'")
+	before, text, _ := strings.Cut(t.text, "'")
+	text = strings.TrimSuffix(text, "'")
+	if before != "" { // the E of E'text'
+		return escapeSequences.Replace(text)
+	}
+	return strings.ReplaceAll(text, "''", "'")
 }
 
 // blockParts cuts PL/pgSQL where a statement that Risk has to judge by itself begins.
@@ -268,8 +275,15 @@ func risk(t []token) string {
 		}
 	}
 	for i, verb := range t {
+		if !verb.is("UPDATE", "DELETE") {
+			continue
+		}
+		before := i - 1
+		for before > 0 && t[before].is("VERBOSE", "FORMAT", "=", "JSON") { // options of ANALYZE, which runs the statement
+			before--
+		}
 		// Elsewhere these words mean something else, as in FOR UPDATE or ON DELETE.
-		if !verb.is("UPDATE", "DELETE") || i > 0 && !t[i-1].is("(", ")", "ANALYZE") {
+		if i > 0 && !t[before].is("(", ")", "ANALYZE", "ANALYSE") {
 			continue
 		}
 		if !slices.ContainsFunc(t[i:], func(w token) bool { return w.group == verb.group && w.is("WHERE") }) {

@@ -35,6 +35,12 @@ func TestRisk(t *testing.T) {
 		{Postgres, "with x as (select 1) delete from t", true},
 		{Postgres, "with x as (select 1) delete from t where id in (select * from x)", false},
 		{Postgres, "explain analyze delete from t", true},
+		{Postgres, "explain analyze verbose delete from t", true},
+		{Postgres, "explain analyse update t set a = 1", true},
+		{Postgres, "explain analyze verbose delete from t where id = 1", false},
+		{Postgres, "explain verbose delete from t", false}, // does not run it
+		{Postgres, "explain analyze verbose select * from t for update", false},
+		{MySQL, "analyze format=json delete from t", true}, // MariaDB
 		{Postgres, "select * from t for update", false},
 		{Postgres, "insert into t values (1) on conflict (id) do update set a = 1", false},
 		{MySQL, "insert into t values (1) on duplicate key update a = 1", false},
@@ -89,6 +95,7 @@ func TestRisk(t *testing.T) {
 		{Redis, "GET a -- drop", false},
 		{Redis, "REPLICAOF other 6379", true},
 		{Redis, "REPLICAOF NO ONE", false},
+		{Redis, "REPLICAOF NO 6379", true}, // a host called NO
 		{Postgres, "/* a /* b */ c */ delete from t", true},
 		{Postgres, "delete from t /* a /* b */ where */", true},
 		{DuckDB, "/* a /* b */ c */ delete from t", true},
@@ -121,6 +128,11 @@ func TestRisk(t *testing.T) {
 		{Postgres, "do 'begin update t set a = ''x'' where id = 1; end'", false},
 		{Postgres, "do 'begin update t set a = ''x where ''; end'", true},
 		{Postgres, `do e'begin update t set a = ''\\x'' where id = 1; end'`, false},
+		{Postgres, `do E'begin\ndelete from t; end'`, true},
+		{Postgres, `do E'begin -- note\ndrop table t; end'`, true},
+		{Postgres, `do E'begin -- note\rdrop table t; end'`, true},
+		{Postgres, `do E'begin raise notice \'drop table t\'; end'`, false},
+		{Postgres, `do E'begin raise notice ''a\\nb; drop table t''; end'`, false},
 		{Postgres, "create function f() returns void language sql as $$ delete from t $$", false},
 		{Postgres, "", false},
 	} {

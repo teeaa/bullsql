@@ -65,7 +65,7 @@ func (duckdbDialect) stream(ctx context.Context, s *sqlSession, stmt string, lim
 	first := firstWord(stmt)
 	reads := slices.Contains([]string{"SELECT", "FROM", "VALUES", "TABLE"}, first)
 	var mistake error
-	if reads || first == "WITH" && readsOnly(stmt) {
+	if reads || first == "WITH" && readsOnly(DuckDB, stmt) {
 		// This fails for what cannot be a subquery, and for mistakes, which then get their own message below.
 		var described [][]string
 		if described, mistake = lookup(ctx, s.conn, "DESCRIBE (\n"+stmt+"\n)"); mistake == nil && len(described) > 0 {

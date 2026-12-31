@@ -296,11 +296,11 @@ func commits(engine, stmt string) bool {
 }
 
 // readsOnly recognises plain queries. A false negative is harmless.
-func readsOnly(stmt string) bool {
-	return slices.Contains([]string{"SELECT", "WITH", "VALUES", "TABLE"}, firstWord(stmt)) &&
-		!slices.ContainsFunc(bareWords(stmt), func(w string) bool {
-			return slices.Contains([]string{"INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "INTO"}, w)
-		})
+func readsOnly(engine, stmt string) bool {
+	t := tokens(engine, stmt)
+	first := slices.IndexFunc(t, func(w token) bool { return w.kind == 'w' })
+	return first >= 0 && t[first].is("SELECT", "WITH", "VALUES", "TABLE") &&
+		!slices.ContainsFunc(t, func(w token) bool { return w.is("INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "INTO") })
 }
 
 func isBinaryType(t string) bool {

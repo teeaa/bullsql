@@ -72,7 +72,7 @@ func (mssqlDialect) stream(ctx context.Context, s *sqlSession, stmt string, _ in
 	defer rows.Close()
 	// Closing the rows early cancels whatever the batch has left to do, so that
 	// is only safe if all of it just reads.
-	canStop := readsOnly(stmt) && !slices.ContainsFunc(bareWords(stmt), func(w string) bool { return slices.Contains(mssqlActs, w) })
+	canStop := readsOnly(SQLServer, stmt) && !slices.ContainsFunc(tokens(SQLServer, stmt), func(w token) bool { return w.is(mssqlActs...) })
 	results, stopped := 0, false
 	for more := true; more; more = rows.NextResultSet() {
 		cols, err := columns(rows)

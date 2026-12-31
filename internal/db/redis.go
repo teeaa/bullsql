@@ -245,7 +245,7 @@ func redisRisk(stmt string) string {
 	case "SHUTDOWN":
 		return "Stops the server."
 	case "REPLICAOF", "SLAVEOF":
-		if len(args) != 3 || !strings.EqualFold(args[1].(string), "NO") {
+		if len(args) != 3 || !strings.EqualFold(args[1].(string), "NO") || !strings.EqualFold(args[2].(string), "ONE") {
 			return "Replaces every key on this server with those of another one."
 		}
 	}

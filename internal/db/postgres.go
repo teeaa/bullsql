@@ -83,7 +83,7 @@ func (postgresDialect) stream(ctx context.Context, s *sqlSession, stmt string, l
 		}
 		// Reading part of a result still makes the server send all of it, so
 		// limited queries go through a cursor.
-		if limit <= 0 || pg.TxStatus() == 'E' || !readsOnly(stmt) {
+		if limit <= 0 || pg.TxStatus() == 'E' || !readsOnly(Postgres, stmt) {
 			err = run(stmt, 0)
 			return nil
 		}

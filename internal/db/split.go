@@ -281,11 +281,6 @@ func (s *Splitter) Next() (Statement, error) {
 			err = s.until(r, escapes)
 		case r == '[' && s.syntax.brackets:
 			err = s.until(']', false)
-			for err == nil && s.peek("]") { // doubled, so the name goes on
-				if _, err = s.read(); err == nil {
-					err = s.until(']', false)
-				}
-			}
 		case r == '$' && s.syntax.dollarQuotes && !isWord(s.prev):
 			err = s.dollarQuote()
 		case r == '/' && s.syntax.javascript && s.startsPattern():
@@ -404,13 +399,14 @@ func (s *Splitter) comment(r rune, at int) (bool, error) {
 	return true, err
 }
 
+// until reads up to the closing quote. A doubled quote does not close anything.
 func (s *Splitter) until(quote rune, escapes bool) error {
 	for {
 		r, err := s.read()
-		if err != nil || r == quote { // a doubled quote just opens the next string
+		if err != nil || r == quote && !s.peek(string(quote)) {
 			return err
 		}
-		if r == '\\' && escapes {
+		if r == quote || r == '\\' && escapes {
 			if _, err := s.read(); err != nil {
 				return err
 			}

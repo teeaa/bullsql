@@ -284,7 +284,7 @@ func (sqliteDialect) stream(ctx context.Context, s *sqlSession, stmt string, _ i
 	if err != nil {
 		return 0, err
 	}
-	if readsOnly(stmt) && slices.ContainsFunc(cols, func(c Column) bool {
+	if readsOnly(SQLite, stmt) && slices.ContainsFunc(cols, func(c Column) bool {
 		return c.Type == "DATE" || c.Type == "DATETIME" || c.Type == "TIMESTAMP"
 	}) {
 		// The driver rewrites text in date columns. An expression has no declared
