@@ -1,8 +1,12 @@
 package db
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"reflect"
@@ -64,6 +68,7 @@ func TestRedis(t *testing.T) {
 	if r := run(t, s, "SET plain 007"); len(r.Columns) != 0 || r.Affected != -1 || r.Notice != "OK" {
 		t.Errorf("status: %+v", r)
 	}
+	run(t, s, "SET ok OK")
 	run(t, s, `SET user:1:bin "\xff\x00" EX 1000`)
 	run(t, s, "HSET user:1 name Ann age 30")
 	run(t, s, "RPUSH user:list a b")
@@ -73,6 +78,9 @@ func TestRedis(t *testing.T) {
 	for stmt, want := range map[string]string{
 		"GET plain":                     `{ "value": "007" }`,
 		"GET nope":                      `{ "value": null }`,
+		"GET ok":                        `{ "value": "OK" }`,
+		"SET ok OK GET":                 `{ "value": "OK" }`,
+		"ECHO QUEUED":                   `{ "value": "QUEUED" }`,
 		"GET user:1:bin":                `{ "value": "0xff00" }`,
 		"STRLEN plain":                  `{ "value": 3 }`,
 		"HGETALL user:1":                `{ "field": "age", "value": "30" } { "field": "name", "value": "Ann" }`,
@@ -170,6 +178,60 @@ func TestRedis(t *testing.T) {
 	}
 	if r := run(t, s, "GET plain"); r.Rows[0][0] != "1" {
 		t.Error("a command ran in another database")
+	}
+}
+
+// TestRedisBrowseChanges has a server whose keys expire or get another type while they are read.
+func TestRedisBrowseChanges(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	replies := map[string]string{
+		"PING": "+PONG", "SCAN": "*2\r\n$1\r\n0\r\n*5\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n$1\r\nd\r\n$1\r\ne",
+		"TYPE a": "+none", "TYPE": "+string", "TTL b": ":-2", "TTL": ":-1", "STRLEN c": "-WRONGTYPE it is a list now", "STRLEN": ":1", "GET": "$1\r\nv",
+	}
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for in := bufio.NewReader(conn); ; {
+			var count, length int
+			if _, err := fmt.Fscanf(in, "*%d\r\n", &count); err != nil {
+				return
+			}
+			args := make([]string, count)
+			for i := range args {
+				fmt.Fscanf(in, "$%d\r\n", &length)
+				arg := make([]byte, length+2)
+				io.ReadFull(in, arg)
+				args[i] = string(arg[:length])
+			}
+			name := strings.ToUpper(args[0])
+			reply := "-ERR unknown command"
+			if r, ok := replies[name]; ok {
+				reply = r
+			}
+			if count > 1 {
+				if r, ok := replies[name+" "+args[1]]; ok {
+					reply = r
+				}
+			}
+			io.WriteString(conn, reply+"\r\n")
+		}
+	}()
+	s := (&redisConn{address: listener.Addr().String()}).Session()
+	defer s.Close()
+	r, err := s.Browse(t.Context(), BrowseRequest{Table: "*", Limit: 2})
+	if err != nil || !r.Truncated {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if got, want := strings.Join(strings.Fields(rowsJSON(t, r)), " "), `{ "key": "c", "type": "string", "ttl": null, "size": null, "value": null } `+
+		`{ "key": "d", "type": "string", "ttl": null, "size": 1, "value": "v" }`; got != want {
+		t.Errorf("got %s", got)
 	}
 }
 
