@@ -634,7 +634,7 @@ func (g *grid) showValue(row, column int) {
 	text := orNull(g.result.Whole(row, column))
 	g.dialog(dialogOptions{title: g.result.Columns[column].Name, width: 672, onClose: g.focus}, func(id string, _ func()) []fluidui.Element {
 		return []fluidui.Element{
-			readOnly(id+"-value", text),
+			g.readOnly(id+"-value", text),
 			buttons(fluidui.Button("Copy value").ID(id + "-copy").Icon("copy").Variant(fluidui.Outline).OnClick(func() { g.copyText(text, "Copied the value") })),
 		}
 	})

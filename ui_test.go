@@ -1084,6 +1084,55 @@ func TestImportingSQLAsksFirst(t *testing.T) {
 	}
 }
 
+func TestAReadOnlyBoxFitsItsText(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	path := filepath.Join(t.TempDir(), "x.csv")
+	if err := os.WriteFile(path, []byte("id,n\n1,2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	height := func(id string) float64 {
+		t.Helper()
+		settle(t, a)
+		box, ok := a.ui.Bounds(id)
+		if !ok {
+			t.Fatalf("%s is not there", id)
+		}
+		return box.H
+	}
+
+	// The message is shorter than 90 letters, and still takes two lines in this dialog.
+	a.transferDialog(transferTarget{c: a.connection(c.ID), table: "t"}, false)
+	wait(t, a, "the tables", func() bool { return a.schemas[c.ID].ready })
+	a.must(a.ui.Focus("dialog1-path"))
+	a.ui.TextInput(path)
+	click(t, a, "dialog1-start")
+	wait(t, a, "the message", func() bool { return shows(a, "The table has no column named") })
+	if got := height("dialog1-problem"); got != 2*20+18 {
+		t.Errorf("the box of the message is %v high", got)
+	}
+	click(t, a, "dialog1-close")
+
+	q := openedQuery(t, a, c, "DELETE FROM t -- "+strings.Repeat("word ", 14))
+	q.run(false)
+	box, list := height("risky-"+q.tab.ID+"-0"), height("risky-"+q.tab.ID)
+	if box != 2*20+18 || list < box+24 {
+		t.Errorf("the box of the statement is %v high, in a list of %v", box, list)
+	}
+
+	for _, scale := range []float64{1, 1.5} {
+		a.must(a.ui.SetTextScale(scale))
+		a.dialog(dialogOptions{title: "Long", width: 512}, func(id string, _ func()) []fluidui.Element {
+			return []fluidui.Element{a.readOnly(id+"-short", "one\ntwo"), a.readOnly(id+"-long", strings.Repeat("line\n", 100))}
+		})
+		id := fmt.Sprintf("dialog%d", a.dialogs)
+		if short, long := height(id+"-short"), height(id+"-long"); short != 2*20*scale+18 || long != 18*20*scale+18 {
+			t.Errorf("at %v times the size, 2 lines are %v high and 100 lines %v", scale, short, long)
+		}
+	}
+}
+
 // stuckConn never finishes listing its tables by itself.
 type stuckConn struct {
 	db.Conn

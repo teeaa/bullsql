@@ -590,21 +590,19 @@ func loading(text string) fluidui.Element {
 	return fluidui.FlexRow(fluidui.NewSpinner(), fluidui.Text(text).Muted()).Gap(8).Padding(16).Align(fluidui.AlignCenter)
 }
 
-// readOnly is text that can be selected and copied.
-func readOnly(id, text string) fluidui.Element {
-	lines := 0
-	for line := range strings.SplitSeq(text, "\n") {
-		lines += 1 + len(line)/90 // long lines wrap
-	}
+// readOnly is text that can be selected and copied. It is as high as its lines at the width it gets, up to 18 of them.
+func (s *screen) readOnly(id, text string) fluidui.Element {
+	line := 20 * s.ui.TextScale()
 	e := fluidui.NewTextarea(fluidui.TextareaProps{Value: text}).ID(id).WithFontFamily(fluidui.MonospaceFont).FontSize(13).Fluid().
-		Height(fluidui.Px(float64(min(max(lines, 1), 18))*20 + 18))
+		MaxHeight(fluidui.Px(18*line + 18))
 	e.Widget.ReadOnly = true
+	e.Widget.MeasureWrappedText(13, 400, line, fluidui.Edges{Top: 9, Right: 13, Bottom: 9, Left: 13}) // the padding of a Textarea
 	return e
 }
 
 // problem is an error message. It can be copied, for looking it up.
 func (s *screen) problem(id, text string) fluidui.Element {
-	e := readOnly(id, text)
+	e := s.readOnly(id, text)
 	if s.view != nil {
 		e.Widget.Recolor = &fluidui.Recolor{Ink: s.view.Theme.Destructive}
 	}

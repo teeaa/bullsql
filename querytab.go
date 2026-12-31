@@ -382,21 +382,24 @@ func (q *queryTab) run(all bool) {
 		return
 	}
 	var risky []fluidui.Element
+	height := 0.0
 	for i, s := range statements {
 		if s.Risk != "" {
+			lines := 0
+			for line := range strings.SplitSeq(s.Text, "\n") {
+				lines += 1 + len(line)/45
+			}
+			// shortcut: a scroll area cannot measure what it holds, so this guesses, and one that is too low scrolls
+			height += (float64(min(lines, 18))*20+20)*q.ui.TextScale() + 34
 			risky = append(risky, fluidui.FlexColumn(
 				fluidui.Text(s.Risk).Weight(500).Tone(fluidui.ToneDestructive),
-				readOnly(fmt.Sprintf("risky-%s-%d", q.tab.ID, i), s.Text),
+				q.readOnly(fmt.Sprintf("risky-%s-%d", q.tab.ID, i), s.Text),
 			).Gap(4).Fluid().NoShrink())
 		}
 	}
 	if !q.settings.ConfirmRisky || len(risky) == 0 {
 		q.execute(c, statements)
 		return
-	}
-	height := 0.0
-	for _, e := range risky {
-		height += e.Children[1].Widget.Flex.Height.Value + 36
 	}
 	q.confirm(fmt.Sprintf("Run this on “%s”?", c.Name), "", "Run anyway", func() { q.execute(c, statements) },
 		fluidui.NewScrollArea(fluidui.ScrollAreaProps{}, fluidui.FlexColumn(risky...).Gap(12).Fluid().NoShrink()).ID("risky-"+q.tab.ID).Fluid().Height(fluidui.Px(min(height, 260))),
