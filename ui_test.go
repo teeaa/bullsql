@@ -1198,3 +1198,107 @@ func TestTryingAgainShowsThatTheTableLoads(t *testing.T) {
 		t.Error("cancelling does not go back to the rows")
 	}
 }
+
+// openedDesigner opens a table with columns id and a, and shows its structure.
+func openedDesigner(t *testing.T) (*Backend, *app, *tableTab) {
+	t.Helper()
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+	b.CloseTab("setup")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure and the rows", func() bool { return page.designer != nil && page.designer.ready && page.grid != nil })
+	return b, a, page
+}
+
+// answered gives an answer that nobody waits for any more the time to arrive.
+func answered(t *testing.T, a *app) {
+	t.Helper()
+	time.Sleep(50 * time.Millisecond)
+	settle(t, a)
+	settle(t, a)
+}
+
+func TestDeletingAConnectionAsksAboutChangesToATable(t *testing.T) {
+	_, a, page := openedDesigner(t)
+	page.designer.def.Columns = page.designer.def.Columns[:1]
+	page.designer.changed()
+	a.sidebar.deleteConnection(a.connections[0])
+	wait(t, a, "the question", func() bool { return a.dialogs == 1 })
+	settle(t, a)
+	if !shows(a, "“t” has changes to its structure") {
+		t.Error("it does not say that the changes are lost")
+	}
+	click(t, a, "dialog1-yes")
+	wait(t, a, "the tab to notice", func() bool { return shows(a, "The connection of this tab was deleted.") })
+	if len(a.unsaved(anyTab)) > 0 || a.drafts.Load() {
+		t.Error("the changes that are gone still count")
+	}
+	page.drawData() // what the answer of a cancelled load does
+	settle(t, a)
+	if !shows(a, "The connection of this tab was deleted.") {
+		t.Error("it offers to connect to a deleted connection")
+	}
+}
+
+func TestChangingToADatabaseWithoutADesigner(t *testing.T) {
+	_, a, page := openedDesigner(t)
+	page.designer.load()
+	a.connections[0].Engine = db.Redis
+	answered(t, a)
+	a.refresh()
+	settle(t, a)
+	if w, ok := a.ui.Lookup("data-" + page.tab.ID); !ok || w.Hidden {
+		t.Error("the tab is blank")
+	}
+	a.connections[0].Engine = db.SQLite
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure again", func() bool { return page.designer != nil && page.designer.ready })
+}
+
+func TestClosingATableWhileItsChangesArePlanned(t *testing.T) {
+	_, a, page := openedDesigner(t)
+	page.designer.def.Columns = page.designer.def.Columns[:1]
+	page.designer.review()
+	a.dropTab(page.tab.ID)
+	answered(t, a)
+	if a.dialogs != 0 {
+		t.Error("the changes of a closed tab ask to be applied")
+	}
+}
+
+func TestClosingATableBeforeItsChangesAreApplied(t *testing.T) {
+	b, a, page := openedDesigner(t)
+	page.designer.def.Columns = page.designer.def.Columns[:1]
+	page.designer.review()
+	wait(t, a, "the plan", func() bool { return a.dialogs == 1 })
+	settle(t, a)
+	a.dropTab(page.tab.ID)
+	settle(t, a)
+	request := page.request
+	click(t, a, "dialog1-apply")
+	wait(t, a, "the change", func() bool { return shows(a, "Changed t") })
+	if page.request != request {
+		t.Error("the closed tab loads its rows")
+	}
+	if got := len(rows(t, b, a.connections[0], "SELECT * FROM pragma_table_info('t')")); got != 1 {
+		t.Errorf("there are %d columns", got)
+	}
+}
+
+func TestDroppingTheColumnThatSorts(t *testing.T) {
+	b, a, page := openedDesigner(t)
+	page.sortBy("a")
+	wait(t, a, "the sorted rows", func() bool { return page.shown.OrderBy == "a" })
+	runSQL(t, b, "setup", page.tab.ConnectionID, "ALTER TABLE t DROP COLUMN a")
+	page.applied("t")
+	wait(t, a, "the rows", func() bool { return !page.busy })
+	if page.err != "" || page.orderBy != "" {
+		t.Errorf("sorted by %q: %s", page.orderBy, page.err)
+	}
+}

@@ -767,6 +767,7 @@ func usesConnection(id string) func(tabID, connectionID string) bool {
 
 func (b *sidebar) deleteConnection(c db.Connection) {
 	b.losing(usesConnection(c.ID), func(lost []string) {
+		lost = append(b.unsaved(usesConnection(c.ID)), lost...)
 		b.confirm(fmt.Sprintf("Delete the connection “%s”?", c.Name),
 			"This removes the saved connection and its password. The database itself is not touched, and open queries stay in their tabs.",
 			"Delete connection", func() {

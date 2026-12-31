@@ -83,6 +83,13 @@ func droppedColumns(saved, def db.TableDef) []string {
 	return out
 }
 
+// gone says whether nothing shows this designer any more, as its tab was closed or its connection was deleted or
+// changed. Answers that arrive after that have nowhere to go.
+func (d *designer) gone() bool {
+	page, ok := d.pages[d.tab.ID].(*tableTab)
+	return !ok || page.designer != d || engineOf(d.connection(d.tab.ConnectionID).Engine).designer == nil
+}
+
 func (d *designer) load() {
 	take := func(def db.TableDef) {
 		d.saved, d.def, d.ready = copyDef(def), copyDef(def), true
@@ -100,8 +107,8 @@ func (d *designer) load() {
 	go func() {
 		def, err := d.b.TableDef(context.Background(), c.ID, d.tab.Schema, d.tab.Table)
 		d.post(func() {
-			if _, ok := d.ui.Lookup(d.id); !ok {
-				return // closed
+			if d.gone() {
+				return
 			}
 			if err != nil {
 				d.fill(d.id, d.failure(d.id, err.Error(), func() { d.post(d.load) }))
@@ -400,6 +407,7 @@ func (d *designer) review() {
 			d.busy = false
 			d.changed()
 			switch {
+			case d.gone():
 			case err != nil:
 				d.fail(err)
 			case len(sql) == 0:
@@ -436,6 +444,10 @@ func (d *designer) plan(want db.TableDef, sql []string) {
 					}
 					closeDialog()
 					d.say(said)
+					if d.gone() {
+						d.loadSchema(c.ID)
+						return
+					}
 					d.tab.Table = want.Name
 					d.applied(want.Name)
 					d.load()
