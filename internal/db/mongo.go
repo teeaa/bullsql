@@ -578,7 +578,7 @@ func mongoCell(v any) (any, error) {
 
 func (m *mongoConn) Export(ctx context.Context, path string, req TransferRequest, progress func(int64)) ([]string, error) {
 	if len(req.Tables) != 1 {
-		return nil, errors.New("choose one collection to export")
+		return nil, errors.New("Choose one collection to export.")
 	}
 	err := writeFile(path, func(w io.Writer) error {
 		cursor, err := m.client.Database(req.Schema).Collection(req.Tables[0]).Find(ctx, bson.D{})
@@ -606,7 +606,7 @@ func (m *mongoConn) Export(ctx context.Context, path string, req TransferRequest
 
 func (m *mongoConn) Import(ctx context.Context, path string, req TransferRequest, progress func(int64)) error {
 	if len(req.Tables) != 1 {
-		return errors.New("choose the collection to import into")
+		return errors.New("Choose the collection to import into.")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -736,7 +736,7 @@ func (m *mongoConn) UpdateRow(ctx context.Context, r *Result, row int, changes [
 	filter, set := bson.D{{Key: "_id", Value: r.mongo.ids[row]}}, bson.D{}
 	for _, c := range changes {
 		if c.Column < 0 || c.Column >= len(r.Columns) {
-			return nil, fmt.Errorf("column %d is not in this result", c.Column)
+			return nil, fmt.Errorf("Column %d is not in this result.", c.Column)
 		}
 		name := r.Columns[c.Column].Name
 		old := lookupKey(doc, name)

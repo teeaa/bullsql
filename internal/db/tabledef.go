@@ -74,7 +74,7 @@ func (c *sqlConn) TableDef(ctx context.Context, schema, table string) (*TableDef
 		Columns: []ColumnDef{}, PrimaryKey: []string{}, Indexes: []IndexDef{}, ForeignKeys: []ForeignKey{}}
 	err := c.dialect.loadTable(ctx, c, t)
 	if err == nil && len(t.Columns) == 0 {
-		err = fmt.Errorf("table %s was not found", table)
+		err = fmt.Errorf("Table %s was not found.", table)
 	}
 	return t, err
 }

@@ -34,34 +34,34 @@ func (c *sqlConn) Plan(ctx context.Context, want TableDef) ([]string, error) {
 
 func (t *TableDef) validate() error {
 	if t.Name == "" {
-		return errors.New("the table needs a name")
+		return errors.New("The table needs a name.")
 	}
 	if len(t.Columns) == 0 {
-		return errors.New("the table needs at least one column")
+		return errors.New("The table needs at least one column.")
 	}
 	names := map[string]bool{}
 	for _, col := range t.Columns {
 		if col.Name == "" {
-			return errors.New("every column needs a name")
+			return errors.New("Every column needs a name.")
 		}
 		if names[col.Name] {
-			return fmt.Errorf("two columns are named %s", col.Name)
+			return fmt.Errorf("Two columns are named %s.", col.Name)
 		}
 		names[col.Name] = true
 	}
 	use := func(what string, cols []string) error {
 		if len(cols) == 0 {
-			return fmt.Errorf("%s needs at least one column", what)
+			return fmt.Errorf("%s needs at least one column.", what)
 		}
 		for _, name := range cols {
 			if !names[name] {
-				return fmt.Errorf("%s uses column %q, which is not in the table", what, name)
+				return fmt.Errorf("%s uses column %q, which is not in the table.", what, name)
 			}
 		}
 		return nil
 	}
 	if len(t.PrimaryKey) > 0 {
-		if err := use("the primary key", t.PrimaryKey); err != nil {
+		if err := use("The primary key", t.PrimaryKey); err != nil {
 			return err
 		}
 	}
@@ -69,19 +69,19 @@ func (t *TableDef) validate() error {
 		if ix.Definition != "" {
 			continue
 		}
-		if err := use("index "+ix.Name, ix.Columns); err != nil {
+		if err := use("Index "+ix.Name, ix.Columns); err != nil {
 			return err
 		}
 	}
 	for _, fk := range t.ForeignKeys {
 		if fk.RefTable == "" {
-			return errors.New("every foreign key needs a table to refer to")
+			return errors.New("Every foreign key needs a table to refer to.")
 		}
-		if err := use("the foreign key to "+fk.RefTable, fk.Columns); err != nil {
+		if err := use("The foreign key to "+fk.RefTable, fk.Columns); err != nil {
 			return err
 		}
 		if len(fk.RefColumns) != len(fk.Columns) && len(fk.RefColumns) > 0 {
-			return fmt.Errorf("the foreign key to %s needs as many referenced columns as columns", fk.RefTable)
+			return fmt.Errorf("The foreign key to %s needs as many referenced columns as columns.", fk.RefTable)
 		}
 	}
 	return nil
@@ -149,7 +149,7 @@ func compare(have, want TableDef) (diff, error) {
 		}
 		before, ok := old[col.Orig]
 		if !ok {
-			return d, fmt.Errorf("column %s no longer exists; reload the table", col.Orig)
+			return d, fmt.Errorf("Column %s no longer exists. Reload the table.", col.Orig)
 		}
 		name[col.Orig] = col.Name
 		if col.Name != col.Orig {
@@ -181,7 +181,7 @@ func compare(have, want TableDef) (diff, error) {
 	for _, ix := range want.Indexes {
 		i := slices.IndexFunc(have.Indexes, func(o IndexDef) bool { return o.Orig == ix.Orig })
 		if ix.Orig != "" && i < 0 {
-			return d, fmt.Errorf("index %s no longer exists; reload the table", ix.Orig)
+			return d, fmt.Errorf("Index %s no longer exists. Reload the table.", ix.Orig)
 		}
 		if i >= 0 && (have.Indexes[i].Definition != "" || ix.Name == ix.Orig && ix.Unique == have.Indexes[i].Unique && slices.Equal(renamed(have.Indexes[i].Columns), ix.Columns)) {
 			keepIndex[ix.Orig] = true
@@ -201,7 +201,7 @@ func compare(have, want TableDef) (diff, error) {
 	for _, fk := range want.ForeignKeys {
 		i := slices.IndexFunc(have.ForeignKeys, func(o ForeignKey) bool { return o.Orig == fk.Orig })
 		if fk.Orig != "" && i < 0 {
-			return d, fmt.Errorf("foreign key %s no longer exists; reload the table", fk.Orig)
+			return d, fmt.Errorf("Foreign key %s no longer exists. Reload the table.", fk.Orig)
 		}
 		if i >= 0 {
 			o := have.ForeignKeys[i]

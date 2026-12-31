@@ -48,7 +48,7 @@ func (c *sqlConn) Export(ctx context.Context, path string, req TransferRequest, 
 
 func (s *sqlSession) exportCSV(ctx context.Context, w io.Writer, req TransferRequest, progress func(int64)) error {
 	if len(req.Tables) != 1 {
-		return errors.New("choose one table to export as CSV")
+		return errors.New("Choose one table to export as CSV.")
 	}
 	out := csv.NewWriter(w)
 	var n int64
@@ -157,7 +157,7 @@ func shorten(s string) string {
 // importCSV adds rows to an existing table, matching the header to its columns.
 func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferRequest, progress func(int64)) error {
 	if len(req.Tables) != 1 {
-		return errors.New("choose the table to import into")
+		return errors.New("Choose the table to import into.")
 	}
 	c, table := s.c, req.Tables[0]
 	def, err := c.TableDef(ctx, req.Schema, table)
@@ -171,7 +171,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 	in := csv.NewReader(br)
 	header, err := in.Read()
 	if errors.Is(err, io.EOF) {
-		return errors.New("the file is empty")
+		return errors.New("The file is empty.")
 	}
 	if err != nil {
 		return err

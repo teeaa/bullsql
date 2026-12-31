@@ -370,7 +370,7 @@ func (b *Backend) Definition(ctx context.Context, connectionID, kind, schema, na
 	if d, ok := conn.(db.Definer); ok {
 		return d.Definition(ctx, kind, schema, name, id)
 	}
-	return "", errors.New("this database has no views or functions")
+	return "", errors.New("This database has no views or functions.")
 }
 
 // Statements picks what to run: everything, the selection, or the statement
@@ -499,7 +499,7 @@ func (b *Backend) result(id string) (heldResult, error) {
 	if r := b.results[id]; r != nil {
 		return *r, nil
 	}
-	return heldResult{}, errors.New("this result is no longer available; run the query again")
+	return heldResult{}, errors.New("This result is no longer available. Run the query again.")
 }
 
 func (b *Backend) Result(id string) (*db.ResultView, error) {
@@ -543,7 +543,7 @@ func (b *Backend) CopyJSON(id string, rows, columns []int) error {
 		return err
 	}
 	if !application.Get().Clipboard.SetText(text) {
-		return errors.New("the clipboard is not available")
+		return errors.New("The clipboard is not available.")
 	}
 	return nil
 }
@@ -632,7 +632,7 @@ func (b *Backend) designer(ctx context.Context, connectionID string) (db.Designe
 	if d, ok := conn.(db.Designer); ok {
 		return d, nil
 	}
-	return nil, errors.New("this database has no table editor")
+	return nil, errors.New("This database has no table editor.")
 }
 
 func (b *Backend) TableDef(ctx context.Context, connectionID, schema, table string) (*db.TableDef, error) {

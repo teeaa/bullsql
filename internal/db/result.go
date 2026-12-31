@@ -97,7 +97,7 @@ func (r *Result) Pick(rows, columns []int) (*Result, error) {
 	}
 	for n, c := range columns {
 		if c < 0 || c >= len(r.Columns) {
-			return nil, fmt.Errorf("column %d is not in this result", c)
+			return nil, fmt.Errorf("Column %d is not in this result.", c)
 		}
 		out.Columns[n] = r.Columns[c]
 		for i, row := range all {

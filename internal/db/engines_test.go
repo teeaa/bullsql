@@ -742,8 +742,8 @@ func TestImportRejectsBadFiles(t *testing.T) {
 		req                 TransferRequest
 	}{
 		{"broken foreign key", "INSERT INTO kid VALUES (7);", "foreign key", TransferRequest{Format: "sql"}},
-		{"empty csv", "", "empty", TransferRequest{Format: "csv", Schema: "main", Tables: []string{"p"}}},
-		{"no table for csv", "id\n1\n", "choose the table", TransferRequest{Format: "csv", Schema: "main"}},
+		{"empty csv", "", "The file is empty.", TransferRequest{Format: "csv", Schema: "main", Tables: []string{"p"}}},
+		{"no table for csv", "id\n1\n", "Choose the table to import into.", TransferRequest{Format: "csv", Schema: "main"}},
 		{"uneven csv rows", "id\n1\n2,3\n", "Nothing was imported", TransferRequest{Format: "csv", Schema: "main", Tables: []string{"p"}}},
 	} {
 		if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {

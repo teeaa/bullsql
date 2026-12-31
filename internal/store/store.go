@@ -103,7 +103,7 @@ func load[T any](s *Store, name string, into *T) {
 // writable returns an error for a file that Open could not read, as saving could replace one that is fine.
 func (s *Store) writable(name string) error {
 	if slices.Contains(s.unreadable, name) {
-		return fmt.Errorf("%s could not be read, so nothing is saved to it. Fix that and start BullSQL again", name)
+		return fmt.Errorf("The file %s could not be read, so nothing is saved to it. Fix that and start BullSQL again.", name)
 	}
 	return nil
 }
@@ -127,7 +127,7 @@ func (s *Store) Connection(id string) (db.Connection, error) {
 			return c, nil
 		}
 	}
-	return db.Connection{}, errors.New("this connection no longer exists")
+	return db.Connection{}, errors.New("This connection no longer exists.")
 }
 
 // SaveConnection adds or replaces a connection. A nil password keeps the stored one.
@@ -138,7 +138,7 @@ func (s *Store) SaveConnection(c db.Connection, password *string) error {
 	}
 	if password != nil {
 		if err := setPassword(c.ID, *password); err != nil {
-			return fmt.Errorf("could not save the password in the keychain: %w", err)
+			return fmt.Errorf("Could not save the password in the keychain: %w", err)
 		}
 	}
 	s.mu.Lock()
@@ -155,7 +155,7 @@ func (s *Store) SaveConnection(c db.Connection, password *string) error {
 
 func (s *Store) DeleteConnection(id string) error {
 	if err := setPassword(id, ""); err != nil {
-		return fmt.Errorf("could not remove the password from the keychain: %w", err)
+		return fmt.Errorf("Could not remove the password from the keychain: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -181,7 +181,7 @@ func (s *Store) OrderConnections(ids []string) error {
 func (s *Store) Touch(id string) {
 	changed, err := s.touch(id)
 	if err != nil {
-		s.OnError(fmt.Errorf("could not save when the connection was last used: %w", err))
+		s.OnError(fmt.Errorf("Could not save when the connection was last used: %w", err))
 	} else if changed {
 		s.OnUse()
 	}
@@ -228,7 +228,7 @@ func (s *Store) Password(id string) (string, error) {
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("could not read the password from the keychain: %w", err)
+		return "", fmt.Errorf("Could not read the password from the keychain: %w", err)
 	}
 	return password, nil
 }
@@ -241,7 +241,7 @@ func (s *Store) Settings() Settings {
 
 func (s *Store) SaveSettings(settings Settings) error {
 	if settings.RowLimit < 0 || settings.PageSize < 0 || settings.FontSize < 1 {
-		return errors.New("limits cannot be negative, and the text size must be at least 1")
+		return errors.New("Limits cannot be negative, and the text size must be at least 1.")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -269,7 +269,7 @@ func (s *Store) SaveTabs(t Tabs) {
 	if s.timer == nil {
 		s.timer = time.AfterFunc(saveDelay, func() {
 			if err := s.Flush(); err != nil {
-				s.OnError(fmt.Errorf("could not save your open queries: %w", err))
+				s.OnError(fmt.Errorf("Could not save your open queries: %w", err))
 			}
 		})
 	}

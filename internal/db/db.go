@@ -146,7 +146,7 @@ func LowersNames(engine string) bool { return engines[engine].syntax.lowersNames
 func Open(ctx context.Context, c Connection, password string) (Conn, error) {
 	e, ok := engines[c.Engine]
 	if !ok {
-		return nil, fmt.Errorf("unknown database type %q", c.Engine)
+		return nil, fmt.Errorf("Unknown database type %q.", c.Engine)
 	}
 	return e.open(ctx, c, password)
 }
