@@ -530,6 +530,137 @@ func TestAClonedConnectionGetsThePasswordToo(t *testing.T) {
 	t.Error("there is no clone")
 }
 
+func TestClearingAPasswordOnlyRemovesOneThatShows(t *testing.T) {
+	b, _ := newTestBackend(t)
+	password := "secret"
+	c, err := b.SaveConnection(db.Connection{Engine: db.Postgres, Name: "Main", Host: "localhost", Port: 1}, &password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	saved := func(edit func(id string)) string {
+		t.Helper()
+		a.editConnection(c)
+		id := fmt.Sprintf("dialog%d", a.dialogs)
+		edit(id)
+		click(t, a, id+"-save")
+		wait(t, a, "the connection to be saved", func() bool { _, ok := a.ui.Lookup(id); return !ok })
+		got, err := b.Password(c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	typed := func(id string) {
+		click(t, a, id+"-password")
+		a.ui.TextInput("x")
+		settle(t, a)
+		press(t, a, id+"-password", fluidui.KeyBackspace)
+	}
+
+	if got := saved(typed); got != password {
+		t.Errorf("typing and deleting a character left the password %q", got)
+	}
+	if got := saved(func(id string) {
+		click(t, a, id+"-password")
+		a.ui.TextInput("x")
+		settle(t, a)
+		click(t, a, id+"-color-red") // draws the form again
+		press(t, a, id+"-password", fluidui.KeyBackspace)
+	}); got != password {
+		t.Errorf("drawing the form in between left the password %q", got)
+	}
+	if got := saved(func(id string) {
+		click(t, a, id+"-reveal")
+		wait(t, a, "the password", func() bool { w, _ := a.ui.Lookup(id + "-password"); return w.Text == password })
+		if err := a.ui.ReplaceText(id+"-password", 0, len(password), ""); err != nil {
+			t.Fatal(err)
+		}
+	}); got != "" {
+		t.Errorf("clearing the password that shows left %q", got)
+	}
+}
+
+func TestTheResultOfATestIsAboutWhatItTested(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	a.editConnection(c)
+	tested := func() {
+		t.Helper()
+		wait(t, a, "the test", func() bool { w, ok := a.ui.Lookup("dialog1-test"); return ok && !w.Disabled })
+	}
+	works := func() bool { return shows(a, "The connection works.") }
+	click(t, a, "dialog1-test")
+	wait(t, a, "the connection to work", works)
+	click(t, a, "dialog1-file")
+	a.ui.TextInput("x")
+	click(t, a, "dialog1-color-red") // draws the form again
+	if settle(t, a); works() {
+		t.Error("it still says that the connection works after a change")
+	}
+	press(t, a, "dialog1-file", fluidui.KeyBackspace)
+
+	if err := a.ui.Focus("dialog1-test"); err != nil {
+		t.Fatal(err)
+	}
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	if err := a.ui.Focus("dialog1-file"); err != nil {
+		t.Fatal(err)
+	}
+	a.ui.TextInput("x") // while the test runs
+	settle(t, a)
+	tested()
+	if works() {
+		t.Error("it says that a connection works which it did not test")
+	}
+}
+
+func TestSavingAConnectionInUse(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, a.connections[0], "BEGIN")
+	q.run(false)
+	wait(t, a, "the transaction", func() bool { return !q.running })
+
+	file := c.File
+	c.File = ""
+	a.editConnection(c)
+	click(t, a, "dialog1-save")
+	wait(t, a, "what is missing", func() bool { return shows(a, "Choose a file first.") })
+	if a.dialogs != 1 {
+		t.Fatal("it asks about the transaction before the form is complete")
+	}
+
+	click(t, a, "dialog1-file")
+	a.ui.TextInput(file + "x")
+	settle(t, a)
+	click(t, a, "dialog1-save")
+	wait(t, a, "the question", func() bool { _, ok := a.ui.Lookup("dialog2"); return ok })
+	click(t, a, "dialog2-cancel")
+	wait(t, a, "the question to close", func() bool { _, ok := a.ui.Lookup("dialog2"); return !ok })
+	if w, _ := a.ui.Lookup("dialog1-save"); w.Disabled {
+		t.Fatal("it cannot be saved after a no")
+	}
+
+	b.mu.Lock()
+	slot := b.conns[c.ID]
+	b.mu.Unlock()
+	slot.opening.Lock() // saving waits for this
+	click(t, a, "dialog1-save")
+	wait(t, a, "the question again", func() bool { _, ok := a.ui.Lookup("dialog3"); return ok })
+	click(t, a, "dialog3-yes")
+	wait(t, a, "saving", func() bool { w, _ := a.ui.Lookup("dialog1-save"); return w.Disabled })
+	a.ui.KeyDown(fluidui.KeyEscape, false)
+	settle(t, a)
+	settle(t, a)
+	_, open := a.ui.Lookup("dialog1")
+	slot.opening.Unlock()
+	if !open {
+		t.Error("Escape closes the dialog while it saves, so an error would be lost")
+	}
+	wait(t, a, "the dialog to close", func() bool { _, ok := a.ui.Lookup("dialog1"); return !ok })
+}
+
 func TestMissing(t *testing.T) {
 	for _, c := range []db.Connection{{Engine: db.Postgres, Port: 5432}, {Engine: db.Postgres, Host: "a", Port: 70000}, {Engine: db.SQLite}, {Engine: db.Dynamo}} {
 		if missing(c) == "" {

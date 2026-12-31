@@ -60,10 +60,10 @@ func (s *screen) editConnection(c db.Connection) {
 	}
 	shown, busy, worked, problem := false, "", false, ""
 	var redraw func()
-	redraw = s.dialog(dialogOptions{title: title, width: 512, stay: true, focus: "dialog" + strconv.Itoa(s.dialogs+1) + "-name"}, func(id string, closeDialog func()) []fluidui.Element {
+	redraw = s.dialog(dialogOptions{title: title, width: 512, stay: true, focus: "dialog" + strconv.Itoa(s.dialogs+1) + "-name", busy: func() bool { return busy == "save" }}, func(id string, closeDialog func()) []fluidui.Element {
 		quiet := func() { // what it says is about the old values
 			s.show(id+"-message", false)
-			problem = ""
+			worked, problem = false, ""
 			if w, ok := s.ui.Lookup(id + "-name"); ok {
 				w.Placeholder = defaultName(c)
 			}
@@ -82,15 +82,20 @@ func (s *screen) editConnection(c db.Connection) {
 			if shown {
 				value, icon, does = saved, lucide.EyeOff, "Hide "
 			}
+			keeps := c.ID != "" && !shown && (password == nil || *password != "") // left empty, the saved one stays
 			if password != nil {
 				value = *password
 			} else if shown {
 				placeholder = "None saved"
-			} else {
+			}
+			if keeps {
 				placeholder = "Leave as saved"
 			}
 			input := fluidui.NewInput(fluidui.InputProps{Value: value, Placeholder: placeholder, OnChange: func(text string) {
 				password = &text
+				if keeps && text == "" {
+					password = nil
+				}
 				quiet()
 			}}).ID(id + "-password").AccessibleName(label).Grow(1).MinWidth(fluidui.Px(0))
 			input.Widget.Password = !shown
@@ -100,15 +105,19 @@ func (s *screen) editConnection(c db.Connection) {
 					redraw()
 					return
 				}
-				s.work(func() (err error) { saved, err = s.b.Password(c.ID); return err }, func() { shown = true; redraw() })
+				got := ""
+				s.work(func() (err error) { got, err = s.b.Password(c.ID); return err }, func() { saved, shown = got, true; redraw() })
 			})).Gap(4))
 		}
-		attempt := func(kind string, work func() error, done func()) {
-			if problem = missing(c); problem != "" {
-				worked = false
+		complete := func() bool {
+			worked, problem = false, missing(c)
+			if problem != "" {
 				redraw()
-				return
 			}
+			return problem == ""
+		}
+		// attempt runs work on another thread, so it may not use what the form still changes.
+		attempt := func(kind string, work func() error, done func()) {
 			busy = kind
 			redraw()
 			go func() {
@@ -140,7 +149,7 @@ func (s *screen) editConnection(c db.Connection) {
 		form := []fluidui.Element{
 			muted(about),
 			field("Database type", choice(id+"-engine", c.Engine, engines, func(engine string) {
-				c.Engine, c.Port, problem = engine, engineOf(engine).port, ""
+				c.Engine, c.Port, worked, problem = engine, engineOf(engine).port, false, ""
 				if c.Port == 0 {
 					c.Host = ""
 				} else {
@@ -176,7 +185,7 @@ func (s *screen) editConnection(c db.Connection) {
 					path := ""
 					s.work(func() (err error) { path, err = ask(); return err }, func() {
 						if path != "" {
-							c.File, problem = path, ""
+							c.File, worked, problem = path, false, ""
 							redraw()
 						}
 					})
@@ -203,23 +212,44 @@ func (s *screen) editConnection(c db.Connection) {
 		}
 		return append(form, buttons(append(row,
 			fluidui.Button("Test connection").ID(id+"-test").Variant(fluidui.Outline).Disabled(busy != "").OnClick(func() {
-				attempt("test", func() error { return s.b.TestConnection(context.Background(), c, password) }, func() { worked = true; redraw() })
+				if !complete() {
+					return
+				}
+				tested, typed := c, password
+				attempt("test", func() error { return s.b.TestConnection(context.Background(), tested, typed) }, func() {
+					worked = c == tested && password == typed
+					redraw()
+				})
 			}),
 			fluidui.Button("Save connection").ID(id+"-save").Disabled(busy != "").OnClick(func() {
-				next := c
+				if !complete() {
+					return
+				}
+				next, typed := c, password
 				next.Name = cmp.Or(strings.TrimSpace(c.Name), defaultName(c), e.label)
-				ends := s.b.leadsElsewhere(next, password)
-				s.ending("Save and disconnect?", "Save connection", nil, func(_, connectionID string) bool { return ends && connectionID == c.ID }, func() {
+				ends := s.b.leadsElsewhere(next, typed)
+				save := func() {
 					if ends {
 						s.stopSchema(c.ID)
 					}
-					attempt("save", func() (err error) { next, err = s.b.SaveConnection(next, password); return err }, func() {
+					attempt("save", func() (err error) { next, err = s.b.SaveConnection(next, typed); return err }, func() {
 						closeDialog()
 						if ends {
 							s.forgetSchema(next.ID)
 						}
 						s.reloadConnections()
 					})
+				}
+				busy = "save" // not s.ending, so that nothing else starts while it finds out what is lost
+				redraw()
+				s.losing(func(_, connectionID string) bool { return ends && connectionID == next.ID }, func(lost []string) {
+					if len(lost) == 0 {
+						save()
+						return
+					}
+					busy = ""
+					redraw()
+					s.askToLose("Save and disconnect?", "Save connection", lost, save)
 				})
 			}),
 		)...))
