@@ -1,0 +1,68 @@
+# Builds the Windows app and creates the release. `task release:mac` adds the macOS app from a Mac,
+# because GitHub often has no macOS runner free.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Task
+        uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ github.token }}
+
+      - name: Install Wails v3 CLI
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.3.0-nightly.20261231
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Windows Explorer reads these. They allow only numbers, so v1.2.0-beta becomes 1.2.0.
+      - name: Put the version in the build assets
+        run: |
+          number="${RELEASE_TAG#v}"
+          sed -i.bak "s/^  version: .*/  version: \"${number%%-*}\"/" build/config.yml
+          task common:update:build-assets
+
+      - name: Build the Windows app
+        run: task build:win ARCH=amd64 VERSION="$RELEASE_TAG"
+
+      - name: Write the checksum
+        run: cd bin && sha256sum bullsql.exe > bullsql.exe.sha256
+
+      - name: Upload the app to the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          files: |
+            bin/*.exe
+            bin/*.sha256
