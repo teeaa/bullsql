@@ -478,21 +478,110 @@ func TestPickingTheColumnsOfAnIndex(t *testing.T) {
 	}
 }
 
+// openDesigner shows the structure of a table.
+func openDesigner(t *testing.T, a *app, c db.Connection, table string) *designer {
+	t.Helper()
+	a.openTable(c.ID, "main", table)
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure", func() bool { return page.designer != nil && page.designer.ready })
+	settle(t, a)
+	return page.designer
+}
+
+// retype clears an input and types a text one key at a time.
+func retype(t *testing.T, a *app, id, text string) {
+	t.Helper()
+	w, _ := a.ui.Lookup(id)
+	n := len(w.Text)
+	click(t, a, id)
+	a.ui.KeyDown(fluidui.KeyEnd, false)
+	for range n {
+		a.ui.KeyDown(fluidui.KeyBackspace, false)
+		settle(t, a)
+	}
+	for _, r := range text {
+		a.ui.TextInput(string(r))
+		settle(t, a)
+	}
+	if w, _ := a.ui.Lookup(id); w.Text != text {
+		t.Fatalf("typing %q gave %q", text, w.Text)
+	}
+}
+
+func TestKeysFollowAColumnWhileItsNameIsTyped(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER, a TEXT, PRIMARY KEY (id, a))")
+	runSQL(t, b, "setup", c.ID, "CREATE INDEX x ON t (a)")
+	a := openApp(t, b)
+	d := openDesigner(t, a, c, "t")
+	retype(t, a, d.id+"-column1-name", "id2") // on the way, both columns are named id
+	if w, _ := a.ui.Lookup(d.id + "-index0-columns"); w.Text != "id2" {
+		t.Errorf("the index shows %q", w.Text)
+	}
+	d.review()
+	wait(t, a, "the plan", func() bool { return a.dialogs == 1 })
+	settle(t, a)
+	if sql, _ := a.ui.Lookup("dialog1-sql"); strings.Count(sql.Text, ";") != 1 || !strings.Contains(sql.Text, `RENAME COLUMN "a" TO "id2"`) {
+		t.Errorf("got %s", sql.Text)
+	}
+}
+
+func TestTypingTheTableOfAForeignKey(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE team (code TEXT PRIMARY KEY)")
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (a TEXT)")
+	a := openApp(t, b)
+	a.loadSchema(c.ID)
+	wait(t, a, "the tables", func() bool { return a.known(c.ID) != nil })
+	d := openDesigner(t, a, c, "t")
+	click(t, a, d.id+"-Add-foreign-key")
+	k := &d.def.ForeignKeys[0]
+	k.RefSchema = "elsewhere"
+	d.redraw()
+	settle(t, a)
+	input, _ := a.ui.Lookup(d.id + "-key0-table")
+	retype(t, a, d.id+"-key0-table", "team")
+	if now, _ := a.ui.Lookup(d.id + "-key0-table"); now != input {
+		t.Error("typing replaced the input")
+	}
+	if w, _ := a.ui.Lookup(d.id + "-key0-targets"); w.Text != "code" || k.RefSchema != "" { // SQLite has no schemas
+		t.Errorf("it refers to %q in %s", w.Text, k.RefSchema)
+	}
+	retype(t, a, d.id+"-key0-table", "teams")
+	if w, _ := a.ui.Lookup(d.id + "-key0-targets"); w.Text != "Choose columns" || k.RefSchema != "elsewhere" {
+		t.Errorf("it refers to %q in %s", w.Text, k.RefSchema)
+	}
+}
+
+func TestAnAutoIncrementColumnIsNotNullable(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (a INTEGER)")
+	a := openApp(t, b)
+	d := openDesigner(t, a, c, "t")
+	click(t, a, d.id+"-column0-auto")
+	if got := d.def.Columns[0]; !got.AutoInc || got.Nullable {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestRenamingAndRemovingColumns(t *testing.T) {
 	def := db.TableDef{
-		Columns:     []db.ColumnDef{{Name: "a", Orig: "a"}, {Name: "b", Orig: "b"}},
+		Columns:     []db.ColumnDef{{ID: "a", Name: "a", Orig: "a"}, {ID: "b", Name: "b", Orig: "b"}},
 		PrimaryKey:  []string{"a"},
 		Indexes:     []db.IndexDef{{Name: "one", Columns: []string{"b"}}, {Name: "both", Columns: []string{"a", "b"}}, {Name: "expression", Definition: "lower(b)"}},
 		ForeignKeys: []db.ForeignKey{{Columns: []string{"b"}}},
 	}
-	renamed := copyDef(def)
-	renameColumn(&renamed, "a", "z")
-	if renamed.PrimaryKey[0] != "z" || renamed.Indexes[1].Columns[0] != "z" || def.PrimaryKey[0] != "a" {
-		t.Errorf("got %+v from %+v", renamed, def)
+	swapped := copyDef(def)
+	swapped.Columns[0].Name, swapped.Columns[1].Name = "b", "a"
+	swapped = named(swapped)
+	if swapped.PrimaryKey[0] != "b" || !slices.Equal(swapped.Indexes[1].Columns, []string{"b", "a"}) || def.PrimaryKey[0] != "a" {
+		t.Errorf("got %+v from %+v", swapped, def)
 	}
 	removed := copyDef(def)
-	removed.Columns = removed.Columns[:1]
-	renameColumn(&removed, "b", "")
+	removeColumn(&removed, "b")
 	if len(removed.Indexes) != 2 || removed.Indexes[0].Name != "both" || len(removed.ForeignKeys) != 0 {
 		t.Errorf("got %+v", removed)
 	}

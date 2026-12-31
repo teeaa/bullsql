@@ -26,6 +26,7 @@ type TableDef struct {
 }
 
 type ColumnDef struct {
+	ID       string `json:"id"` // only for the designer, whose keys and indexes use it while names change
 	Orig     string `json:"orig"`
 	Name     string `json:"name"`
 	Type     string `json:"type"`

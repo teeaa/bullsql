@@ -239,36 +239,27 @@ func (c *sqlConn) copyRows(cols []ColumnDef, from, to string) string {
 // renameColumns goes through temporary names when a new name is still taken,
 // as when two columns swap names.
 func (c *sqlConn) renameColumns(table string, have TableDef, d diff) []string {
+	same := strings.ToLower
+	if engines[c.engine].syntax.lowersNames { // names compare exactly
+		same = func(name string) string { return name }
+	}
 	taken := map[string]bool{}
 	for _, col := range have.Columns {
-		taken[col.Orig] = true
+		taken[same(col.Orig)] = true
 	}
 	for _, col := range d.dropped {
-		delete(taken, col.Orig)
+		delete(taken, same(col.Orig))
 	}
-	var first, second []string
+	rename := func(from, to string) string { return c.dialect.renameColumn(c, table, from, to) }
+	var first, free, last []string // the last ones take names that the others give up
 	for i, r := range d.renames {
-		from := r[0]
-		if taken[r[1]] {
-			from = fmt.Sprintf("bullsql_tmp_%d", i)
-			first = append(first, c.dialect.renameColumn(c, table, r[0], from))
+		if !taken[same(r[1])] || same(r[0]) == same(r[1]) {
+			free = append(free, rename(r[0], r[1]))
+			continue
 		}
-		second = append(second, c.dialect.renameColumn(c, table, from, r[1]))
+		temp := fmt.Sprintf("bullsql_tmp_%d", i)
+		first = append(first, rename(r[0], temp))
+		last = append(last, rename(temp, r[1]))
 	}
-	// Names freed by the first group are only free once all of it has run, and
-	// a rename whose target is itself about to be renamed has to wait for that.
-	return append(first, orderRenames(second, d.renames, taken)...)
-}
-
-// orderRenames puts renames that vacate a name before those that take it.
-func orderRenames(stmts []string, renames [][2]string, taken map[string]bool) []string {
-	var early, late []string
-	for i, r := range renames {
-		if taken[r[1]] {
-			late = append(late, stmts[i])
-		} else {
-			early = append(early, stmts[i])
-		}
-	}
-	return append(early, late...)
+	return slices.Concat(first, free, last)
 }

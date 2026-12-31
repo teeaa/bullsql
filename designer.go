@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -23,7 +25,7 @@ type designer struct {
 	tab     store.Tab
 	applied func(name string)
 
-	saved, def db.TableDef
+	saved, def db.TableDef // keys and indexes hold the IDs of columns, see named
 	ready      bool
 	busy       bool
 }
@@ -46,31 +48,41 @@ func copyDef(def db.TableDef) db.TableDef {
 	return out
 }
 
-// renameColumn renames a column where keys and indexes refer to it. An empty new name removes it there, and drops the
-// foreign keys that used it and the indexes that are left without columns.
-func renameColumn(def *db.TableDef, from, to string) {
-	follow := func(columns []string) []string {
-		var out []string
-		for _, c := range columns {
-			if c != from {
-				out = append(out, c)
-			} else if to != "" {
-				out = append(out, to)
-			}
+// named returns a copy with names where the designer has the IDs of columns, which is what the database code takes.
+func named(def db.TableDef) db.TableDef {
+	out := copyDef(def)
+	names := map[string]string{}
+	for _, c := range out.Columns {
+		names[c.ID] = c.Name
+	}
+	name := func(columns []string) {
+		for i, id := range columns {
+			columns[i] = names[id]
 		}
-		return out
 	}
-	def.PrimaryKey = follow(def.PrimaryKey)
+	name(out.PrimaryKey)
+	for _, x := range out.Indexes {
+		if x.Definition == "" {
+			name(x.Columns)
+		}
+	}
+	for _, k := range out.ForeignKeys {
+		name(k.Columns)
+	}
+	return out
+}
+
+// removeColumn also takes a column out of keys and indexes, and drops the foreign keys that used it and the indexes that
+// are left without columns.
+func removeColumn(def *db.TableDef, id string) {
+	is := func(other string) bool { return other == id }
+	def.Columns = slices.DeleteFunc(def.Columns, func(c db.ColumnDef) bool { return is(c.ID) })
+	def.PrimaryKey = slices.DeleteFunc(def.PrimaryKey, is)
 	for i := range def.Indexes {
-		def.Indexes[i].Columns = follow(def.Indexes[i].Columns)
+		def.Indexes[i].Columns = slices.DeleteFunc(def.Indexes[i].Columns, is)
 	}
-	if to == "" {
-		def.Indexes = slices.DeleteFunc(def.Indexes, func(x db.IndexDef) bool { return x.Definition == "" && len(x.Columns) == 0 })
-		def.ForeignKeys = slices.DeleteFunc(def.ForeignKeys, func(k db.ForeignKey) bool { return slices.Contains(k.Columns, from) })
-	}
-	for i := range def.ForeignKeys {
-		def.ForeignKeys[i].Columns = follow(def.ForeignKeys[i].Columns)
-	}
+	def.Indexes = slices.DeleteFunc(def.Indexes, func(x db.IndexDef) bool { return x.Definition == "" && len(x.Columns) == 0 })
+	def.ForeignKeys = slices.DeleteFunc(def.ForeignKeys, func(k db.ForeignKey) bool { return slices.ContainsFunc(k.Columns, is) })
 }
 
 func droppedColumns(saved, def db.TableDef) []string {
@@ -92,6 +104,9 @@ func (d *designer) gone() bool {
 
 func (d *designer) load() {
 	take := func(def db.TableDef) {
+		for i := range def.Columns {
+			def.Columns[i].ID = def.Columns[i].Name
+		}
 		d.saved, d.def, d.ready = copyDef(def), copyDef(def), true
 		d.build()
 	}
@@ -154,8 +169,16 @@ func (d *designer) draw() {
 		d.def.Name = text
 		d.changed()
 	}).Width(fluidui.Px(320))
-	d.fill(d.id+"-form", fluidui.FlexColumn(name, d.columns(), d.indexes(), d.foreignKeys()).Gap(28).Padding(16).Fluid().NoShrink())
+	d.fill(d.id+"-form", fluidui.FlexColumn(name, d.columns(), fluidui.FlexColumn().ID(d.id+"-keys").Fluid().NoShrink()).Gap(28).Padding(16).Fluid().NoShrink())
+	d.drawKeys()
 	d.changed()
+}
+
+// drawKeys shows the indexes and foreign keys, which also show the names of columns.
+func (d *designer) drawKeys() {
+	if _, ok := d.ui.Lookup(d.id + "-keys"); ok {
+		d.fill(d.id+"-keys", fluidui.FlexColumn(d.indexes(), d.foreignKeys()).Gap(28).Fluid().NoShrink())
+	}
 }
 
 func (d *designer) section(title, add string, head fluidui.Element, rows []fluidui.Element, onAdd func()) fluidui.Element {
@@ -217,10 +240,7 @@ func (d *designer) columns() fluidui.Element {
 	var rows []fluidui.Element
 	for i := range d.def.Columns {
 		c := &d.def.Columns[i]
-		id, label, locked := fmt.Sprintf("%s-column%d", d.id, i), c.Name, c.Locked != ""
-		if label == "" {
-			label = fmt.Sprintf("column %d", i+1)
-		}
+		id, label, locked := fmt.Sprintf("%s-column%d", d.id, i), columnLabel(i, *c), c.Locked != ""
 		kind := d.suggestInput(id+"-type", "Type of "+label, c.Type, engine.types, func(text string) {
 			c.Type = text
 			d.changed()
@@ -228,64 +248,56 @@ func (d *designer) columns() fluidui.Element {
 		if locked {
 			kind = d.input(id+"-type", "Type of "+label, c.Type, true, func(string) {})
 		}
-		last := []fluidui.Element{d.remove(id+"-remove", "Remove "+label, func() {
-			if c.Name != "" {
-				renameColumn(&d.def, c.Name, "")
-			}
-			d.def.Columns = slices.Delete(d.def.Columns, i, i+1)
-		})}
+		last := []fluidui.Element{d.remove(id+"-remove", "Remove "+label, func() { removeColumn(&d.def, c.ID) })}
 		if locked {
 			last = append(last, fluidui.NewIcon(lucide.Lock, fluidui.IconOptions{}).Size(14, 14).AccessibleName(c.Locked).WithTooltip(c.Locked))
 		}
 		rows = append(rows, tableRow(widths,
 			d.input(id+"-name", "Column name", c.Name, false, func(text string) {
-				same := func(o db.ColumnDef) bool { return o.Name == c.Name }
-				if c.Name != "" && text != "" && slices.IndexFunc(d.def.Columns, same) == i && !slices.ContainsFunc(d.def.Columns[i+1:], same) {
-					renameColumn(&d.def, c.Name, text)
-				}
 				c.Name = text
+				d.post(d.drawKeys)
 			}),
 			kind,
 			d.input(id+"-default", "Default of "+label, c.Default, locked, func(text string) { c.Default = text }),
 			d.tick(id+"-nullable", label+" is nullable", c.Nullable && !c.AutoInc, locked || c.AutoInc, func(on bool) { c.Nullable = on }),
-			d.tick(id+"-key", label+" is in the primary key", slices.Contains(d.def.PrimaryKey, c.Name), c.Name == "", func(on bool) {
+			d.tick(id+"-key", label+" is in the primary key", slices.Contains(d.def.PrimaryKey, c.ID), false, func(on bool) {
 				if on {
-					d.def.PrimaryKey = append(d.def.PrimaryKey, c.Name)
+					d.def.PrimaryKey = append(d.def.PrimaryKey, c.ID)
 					c.Nullable = false
 				} else {
-					d.def.PrimaryKey = slices.DeleteFunc(d.def.PrimaryKey, func(n string) bool { return n == c.Name })
+					d.def.PrimaryKey = slices.DeleteFunc(d.def.PrimaryKey, func(n string) bool { return n == c.ID })
 				}
 			}),
 			d.tick(id+"-auto", label+" is auto-increment", c.AutoInc, locked, func(on bool) {
 				if c.AutoInc = on; on {
-					c.Default = ""
+					c.Default, c.Nullable = "", false
 				}
 			}),
 			fluidui.FlexRow(last...).Gap(4).Align(fluidui.AlignCenter)))
 	}
 	return d.section("Columns", "Add column", heads(widths, "Name", "Type", "Default (SQL)", "Nullable", "Primary key", "Auto-increment", ""), rows, func() {
-		d.def.Columns = append(d.def.Columns, db.ColumnDef{Type: engine.text, Nullable: true})
+		d.def.Columns = append(d.def.Columns, db.ColumnDef{ID: rand.Text(), Type: engine.text, Nullable: true})
 	})
 }
 
 // columnPicker picks columns in the order they are clicked, which is their order in the key.
-func (d *designer) columnPicker(id, label string, options []string, value *[]string) fluidui.Element {
+func (d *designer) columnPicker(id, label string, options []option, value *[]string) fluidui.Element {
+	labels := map[string]string{}
 	text := func() string {
-		if len(*value) == 0 {
-			return "Choose columns"
+		var out []string
+		for _, v := range *value {
+			out = append(out, cmp.Or(labels[v], v))
 		}
-		return strings.Join(*value, ", ")
+		return cmp.Or(strings.Join(out, ", "), "Choose columns")
 	}
 	var items []menuItem
-	for _, name := range options {
-		if name == "" {
-			continue
-		}
-		items = append(items, menuItem{Label: name, Kind: fluidui.MenuCheckbox, Checked: slices.Contains(*value, name), Do: func() {
-			if i := slices.Index(*value, name); i >= 0 {
+	for _, o := range options {
+		labels[o.value] = o.label
+		items = append(items, menuItem{Label: o.label, Kind: fluidui.MenuCheckbox, Checked: slices.Contains(*value, o.value), Do: func() {
+			if i := slices.Index(*value, o.value); i >= 0 {
 				*value = slices.Delete(*value, i, i+1)
 			} else {
-				*value = append(*value, name)
+				*value = append(*value, o.value)
 			}
 			d.setText(id, text())
 			d.changed()
@@ -294,10 +306,12 @@ func (d *designer) columnPicker(id, label string, options []string, value *[]str
 	return menus.Dropdown(text(), fluidui.DropdownMenuProps{Variant: fluidui.Outline, Disabled: len(items) == 0}, items).ID(id).AccessibleName(label).Fluid()
 }
 
-func (d *designer) names() []string {
-	var out []string
-	for _, c := range d.def.Columns {
-		out = append(out, c.Name)
+func columnLabel(i int, c db.ColumnDef) string { return cmp.Or(c.Name, fmt.Sprintf("column %d", i+1)) }
+
+func (d *designer) columnOptions() []option {
+	var out []option
+	for i, c := range d.def.Columns {
+		out = append(out, option{c.ID, columnLabel(i, c)})
 	}
 	return out
 }
@@ -309,7 +323,7 @@ func (d *designer) indexes() fluidui.Element {
 	for i := range d.def.Indexes {
 		x := &d.def.Indexes[i]
 		id := fmt.Sprintf("%s-index%d", d.id, i)
-		columns := d.columnPicker(id+"-columns", "Index columns", d.names(), &x.Columns)
+		columns := d.columnPicker(id+"-columns", "Index columns", d.columnOptions(), &x.Columns)
 		if x.Definition != "" {
 			columns = muted(x.Definition).WithFontFamily(fluidui.MonospaceFont).Truncate().WithTooltip(x.Definition).Grow(1).MinWidth(fluidui.Px(0))
 		}
@@ -326,6 +340,10 @@ func (d *designer) indexes() fluidui.Element {
 
 func (d *designer) foreignKeys() fluidui.Element {
 	c := d.connection(d.tab.ConnectionID)
+	own := d.tab.Schema // as keys to tables next to this one have it
+	if engineOf(c.Engine).schemas == "none" {
+		own = ""
+	}
 	find := func(k *db.ForeignKey) *db.Table {
 		schema := k.RefSchema
 		if schema == "" {
@@ -363,17 +381,27 @@ func (d *designer) foreignKeys() fluidui.Element {
 	for i := range d.def.ForeignKeys {
 		k := &d.def.ForeignKeys[i]
 		id := fmt.Sprintf("%s-key%d", d.id, i)
-		targets := k.RefColumns
-		if t := find(k); t != nil {
-			targets = nil
-			for _, c := range t.Columns {
-				targets = append(targets, c.Name)
+		schema := k.RefSchema
+		targets := func() fluidui.Element {
+			var options []option
+			if t := find(k); t != nil {
+				for _, c := range t.Columns {
+					options = append(options, option{c.Name, c.Name})
+				}
+			} else {
+				for _, name := range k.RefColumns {
+					options = append(options, option{name, name})
+				}
 			}
+			return d.columnPicker(id+"-targets", "Referenced columns", options, &k.RefColumns)
 		}
 		rows = append(rows, tableRow(widths,
-			d.columnPicker(id+"-columns", "Foreign key columns", d.names(), &k.Columns),
+			d.columnPicker(id+"-columns", "Foreign key columns", d.columnOptions(), &k.Columns),
 			d.suggestInput(id+"-table", "Referenced table", k.RefTable, tables, func(text string) {
-				k.RefTable, k.RefColumns = text, nil
+				k.RefSchema, k.RefTable, k.RefColumns = schema, text, nil
+				if slices.Contains(tables, text) {
+					k.RefSchema = own
+				}
 				if t := find(k); t != nil {
 					for _, c := range t.Columns {
 						if c.PK {
@@ -381,26 +409,24 @@ func (d *designer) foreignKeys() fluidui.Element {
 						}
 					}
 				}
-				d.redraw()
+				d.must(d.ui.RemoveTree(id + "-targets"))
+				d.must(d.ui.AddChildTree(id+"-target", targets()))
+				d.changed()
 			}),
-			d.columnPicker(id+"-targets", "Referenced columns", targets, &k.RefColumns),
+			fluidui.FlexRow(targets()).ID(id+"-target").Fluid(),
 			choice(id+"-delete", k.OnDelete, actions(k.OnDelete), func(a string) { k.OnDelete = a; d.changed() }).AccessibleName("When deleted").Fluid(),
 			choice(id+"-update", k.OnUpdate, actions(k.OnUpdate), func(a string) { k.OnUpdate = a; d.changed() }).AccessibleName("When updated").Fluid(),
 			d.remove(id+"-remove", "Remove foreign key", func() { d.def.ForeignKeys = slices.Delete(d.def.ForeignKeys, i, i+1) })))
 	}
 	return d.section("Foreign keys", "Add foreign key", heads(widths, "Columns", "Refers to table", "Referenced columns", "When deleted", "When updated", ""), rows, func() {
-		k := db.ForeignKey{RefSchema: d.tab.Schema, OnUpdate: "NO ACTION", OnDelete: "NO ACTION"}
-		if engineOf(c.Engine).schemas == "none" {
-			k.RefSchema = ""
-		}
-		d.def.ForeignKeys = append(d.def.ForeignKeys, k)
+		d.def.ForeignKeys = append(d.def.ForeignKeys, db.ForeignKey{RefSchema: own, OnUpdate: "NO ACTION", OnDelete: "NO ACTION"})
 	})
 }
 
 func (d *designer) review() {
 	d.busy = true
 	d.changed()
-	want := copyDef(d.def)
+	want := named(d.def)
 	go func() {
 		sql, err := d.b.PlanTable(context.Background(), d.tab.ConnectionID, want)
 		d.post(func() {
