@@ -438,6 +438,11 @@ func (q *queryTab) execute(c db.Connection, statements []db.Statement) {
 	}()
 	go func() {
 		defer close(done)
+		defer func() {
+			if q.gone.Load() { // the tab may have closed before the session or the result was there
+				q.b.CloseTab(q.tab.ID)
+			}
+		}()
 		grids := 0
 		for i, s := range statements {
 			if q.gone.Load() {

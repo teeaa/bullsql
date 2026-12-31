@@ -267,6 +267,7 @@ func (a *app) dropTab(id string) {
 	a.changedTabs()
 	if t.Kind == "query" && strings.TrimSpace(t.SQL) != "" {
 		a.toast(fluidui.ToastOptions{Title: "Closed “" + t.Title + "”", Duration: 8 * time.Second, ActionLabel: "Undo", OnAction: func() {
+			t.ID = "" // the old one may still be closing
 			a.openTab(t, min(i, len(a.tabs.Tabs)))
 		}})
 	}

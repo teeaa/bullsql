@@ -170,6 +170,9 @@ func TestClosingATabSelectsItsNeighbourAndCanBeUndone(t *testing.T) {
 	if got := titles(a); got != "Query 1,Query 2,Query 3" || a.active().SQL != "SELECT 2" {
 		t.Fatalf("undo gave %s with %q open", got, a.active().SQL)
 	}
+	if a.active().ID == middle {
+		t.Error("the closed tab can still end the session of the restored one")
+	}
 	if saved := b.Tabs(); !reflect.DeepEqual(saved, a.tabs) {
 		t.Errorf("saved %+v, want %+v", saved, a.tabs)
 	}
@@ -1289,6 +1292,19 @@ func TestARunningQueryShowsItsTime(t *testing.T) {
 	wait(t, a, "the time", func() bool { return shows(a, "Running 2 of 2 · 1s") })
 	click(t, a, "cancel-"+q.tab.ID)
 	wait(t, a, "the query to stop", func() bool { return !q.running })
+}
+
+func TestAQueryThatOutlivesItsTabLeavesNothing(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n")
+	mine := func(tabID, _ string) bool { return tabID == q.tab.ID }
+	q.run(false)
+	wait(t, a, "the query to start", func() bool { return b.HasSessions(mine) })
+	q.gone.Store(true) // as if CloseTab had come just before the query started
+	a.ui.Close()
+	b.Cancel(q.tab.ID)
+	wait(t, a, "the session to end", func() bool { return !b.HasSessions(mine) })
 }
 
 func TestClickingASuggestion(t *testing.T) {
