@@ -186,8 +186,10 @@ func TestMongoRun(t *testing.T) {
 		t.Errorf("exactly the limit: %v %+v", err, r)
 	}
 
-	schemas, err := m.Schema(t.Context())
-	if err != nil || len(schemas) != 1 || len(schemas[0].Tables) != 3 || schemas[0].Tables[1].Name != "t" || !schemas[0].Tables[2].View || !schemas[0].Tables[1].Columns[0].PK {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute) // the app sets a deadline, which changes what the driver sends
+	defer cancel()
+	schemas, err := m.Schema(ctx)
+	if err != nil || len(schemas) != 1 || len(schemas[0].Tables) != 3 || schemas[0].Tables[1].Name != "t" || !schemas[0].Tables[2].View || len(schemas[0].Tables[1].Columns) == 0 || !schemas[0].Tables[1].Columns[0].PK {
 		t.Fatalf("%v %+v", err, schemas)
 	}
 	view, err := m.Definition(t.Context(), View, m.database, "v", "")

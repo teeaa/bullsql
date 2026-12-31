@@ -280,7 +280,10 @@ func mongoText(v any, indent string) (string, error) {
 // sample guesses the fields of a collection from its first documents, because nothing declares them.
 func (m *mongoConn) sample(ctx context.Context, database, collection string) []ColumnInfo {
 	cols := []ColumnInfo{}
-	cursor, err := m.client.Database(database).RunCommandCursor(ctx, bson.D{{Key: "find", Value: collection}, {Key: "limit", Value: 20}, {Key: "maxTimeMS", Value: 2000}})
+	// A slow view must not hold up the rest. The driver sends the deadline as maxTimeMS, and the server refuses a second one.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cursor, err := m.client.Database(database).RunCommandCursor(ctx, bson.D{{Key: "find", Value: collection}, {Key: "limit", Value: 20}})
 	if err != nil {
 		return cols
 	}
