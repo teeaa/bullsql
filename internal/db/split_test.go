@@ -43,6 +43,8 @@ func TestSplit(t *testing.T) {
 		{"duckdb", DuckDB, `select {'a;': [1]}, $$;$$, e'\';'; from t; select '\';`, []string{`select {'a;': [1]}, $$;$$, e'\';'`, "from t", `select '\'`}},
 		{"go", SQLServer, "select 1\nGO\n\n go -- done\r\nselect 2 -- x\ngo\r\nselect 'a\ngo\n', 1 as going\nGo", []string{"select 1", "-- done\r\nselect 2 -- x", "select 'a\ngo\n', 1 as going"}},
 		{"go with a count is not skipped", SQLServer, "select 1;\nGO 5", []string{"select 1", "GO 5"}},
+		{"go with a count far away", SQLServer, "select 1;\nGO" + strings.Repeat(" ", 600) + "5", []string{"select 1", "GO" + strings.Repeat(" ", 600) + "5"}},
+		{"go with a long comment", SQLServer, "select 1\nGO --" + strings.Repeat("-", 600) + "\nselect 2", []string{"select 1", "--" + strings.Repeat("-", 600) + "\nselect 2"}},
 		{"go elsewhere", Postgres, "select 1\ngo\n", []string{"select 1\ngo"}},
 		{"doubled bracket", SQLServer, "select [a]];b], [c]; select 2", []string{"select [a]];b], [c]", "select 2"}},
 		{"backslash is literal in T-SQL", SQLServer, `select N'a\'; select 2`, []string{`select N'a\'`, "select 2"}},

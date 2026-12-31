@@ -337,13 +337,13 @@ func (s *Splitter) delimiterCommand() bool {
 	return delimiterRE.Match(b)
 }
 
-var goRE = regexp.MustCompile(`(?i)^([ \t]*GO)[ \t]*(?:--[^\n]*)?(?:\r?\n|$)`)
+var goRE = regexp.MustCompile(`(?i)^([ \t]*GO)[ \t]*(?:--|\r?\n|($))`)
 
 // goCommand returns the length of a GO that has the line to itself, or 0. "GO 5"
 // is not recognised, so that it fails instead of running once.
 func (s *Splitter) goCommand() int {
-	b, _ := s.r.Peek(64)
-	if m := goRE.FindSubmatch(b); m != nil {
+	b, err := s.r.Peek(512)
+	if m := goRE.FindSubmatch(b); m != nil && (m[2] == nil || errors.Is(err, io.EOF)) { // the text ends there, or only what was read
 		return len(m[1])
 	}
 	return 0
