@@ -47,7 +47,8 @@ type editor struct {
 
 	text      string // as of the last change, to tell typing from other changes
 	found     []suggestion
-	replace   int // characters before the cursor that a suggestion replaces
+	at        int // where the cursor was when these were found
+	replace   int // characters before it that a suggestion replaces
 	chosen    int
 	putting   bool
 	tabLeaves bool // Escape was pressed, so that the keyboard can get out
@@ -70,6 +71,12 @@ func (e *editor) build(text string) fluidui.Element {
 		if changed != nil {
 			changed(event)
 		}
+	}
+	area.Widget.OnPointer = func(p fluidui.PointerEvent) bool {
+		if p.Phase == fluidui.PointerPress { // it moves the cursor
+			e.hide()
+		}
+		return false
 	}
 	return e.contextMenu(e.id+"-menu", e.menu, area).Fluid().Grow(1).MinHeight(fluidui.Px(0))
 }
@@ -127,7 +134,9 @@ func (e *editor) changed(text string) {
 
 func (e *editor) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 	command := mods.Meta || mods.Control
-	if len(e.found) > 0 && !command && !mods.Alt {
+	if len(e.found) > 0 && (command || mods.Alt) { // these can move the cursor, and ⌃Space looks again
+		e.hide()
+	} else if len(e.found) > 0 {
 		switch key {
 		case fluidui.KeyDown:
 			e.chosen = (e.chosen + 1) % len(e.found)
@@ -141,7 +150,7 @@ func (e *editor) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 		case fluidui.KeyEscape:
 			e.hide()
 			return true
-		case fluidui.KeyLeft, fluidui.KeyRight, fluidui.KeyHome, fluidui.KeyEnd:
+		case fluidui.KeyLeft, fluidui.KeyRight, fluidui.KeyHome, fluidui.KeyEnd, fluidui.KeyPageUp, fluidui.KeyPageDown:
 			e.hide()
 			return false
 		}
@@ -243,6 +252,7 @@ func (e *editor) suggest(explicit bool) {
 	if from != to || e.ui.Focused() != e.id {
 		return
 	}
+	e.at = from
 	runes := []rune(e.text)
 	before, after := string(runes[:from]), string(runes[from:])
 	engine := e.engine()
@@ -264,9 +274,9 @@ func (e *editor) suggest(explicit bool) {
 	}
 	window, _ := e.ui.Bounds("root")
 	height := float64(min(len(e.found), popupRows))*popupRow + 8
-	b := fluidui.Rect{X: min(caret.X-30, window.W-popupWidth-8), Y: caret.Y + caret.H + 4, W: popupWidth, H: height}
+	b := fluidui.Rect{X: max(8, min(caret.X-30, window.W-popupWidth-8)), Y: caret.Y + caret.H + 4, W: popupWidth, H: height}
 	if b.Y+b.H > window.H {
-		b.Y = caret.Y - b.H - 4
+		b.Y = max(8, caret.Y-b.H-4)
 	}
 	popup := fluidui.NewCustom(e.paintFound).ID(e.id + "-found").WithBounds(b)
 	found := e.found // a press takes the focus from the editor first, which hides the popup and clears e.found
@@ -307,9 +317,12 @@ func (e *editor) paintFound(r *fluidui.Renderer, b fluidui.Rect) {
 }
 
 func (e *editor) accept(s suggestion) {
-	at, _ := e.selection()
-	start := at - e.replace
 	e.hide()
+	at, to := e.selection()
+	if at != e.at || to != e.at { // the menu of the system can select, too
+		return
+	}
+	start := at - e.replace
 	end := start + len([]rune(s.apply))
 	e.put(start, at, s.apply, end, end)
 }

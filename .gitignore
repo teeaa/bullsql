@@ -2,3 +2,5 @@
 .wails
 bin
 .DS_Store
+ISSUES-*.md
+IMP*.md

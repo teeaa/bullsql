@@ -107,7 +107,7 @@ func (s *screen) root(content fluidui.Element) fluidui.Element {
 
 func (s *screen) start(ui *fluidui.UI, start func()) {
 	s.ui = ui
-	s.b.watch(ui, s.refresh)
+	s.b.watch(ui, s.reload)
 	s.applyLook()
 	start()
 	s.render()
@@ -310,6 +310,16 @@ func (s *screen) connection(id string) db.Connection {
 		}
 	}
 	return db.Connection{}
+}
+
+// reload follows what any window changed about connections and settings.
+func (s *screen) reload() {
+	before := s.settings
+	s.settings = s.b.Settings()
+	if s.settings.Theme != before.Theme || s.settings.Density != before.Density {
+		s.applyLook()
+	}
+	s.reloadConnections()
 }
 
 func (s *screen) reloadConnections() {
@@ -636,7 +646,8 @@ func checkbox(id, label string, checked bool, onChange func(bool), disabled ...b
 }
 
 // suggestInput takes any text, and offers some in a menu.
-func (s *screen) suggestInput(id, name, value string, options []string, onChange func(string)) fluidui.Element {
+func (s *screen) suggestInput(id, name, value string, options []string, onChange func(string), disabled ...bool) fluidui.Element {
+	off := len(disabled) > 0 && disabled[0]
 	var items []menuItem
 	for _, o := range options {
 		items = append(items, menuItem{Label: o, Do: func() {
@@ -647,8 +658,8 @@ func (s *screen) suggestInput(id, name, value string, options []string, onChange
 		}})
 	}
 	return fluidui.FlexRow(
-		fluidui.NewInput(fluidui.InputProps{Value: value, OnChange: onChange}).ID(id).AccessibleName(name).Grow(1).MinWidth(fluidui.Px(0)),
-		menus.Dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Ghost, Disabled: len(items) == 0}, items).ID(id+"-options").Icon("chevron-down").AccessibleName("Suggestions for "+name).NoShrink(),
+		fluidui.NewInput(fluidui.InputProps{Value: value, OnChange: onChange, Disabled: off}).ID(id).AccessibleName(name).Grow(1).MinWidth(fluidui.Px(0)),
+		menus.Dropdown("", fluidui.DropdownMenuProps{Variant: fluidui.Ghost, Disabled: off || len(items) == 0}, items).ID(id+"-options").Icon("chevron-down").AccessibleName("Suggestions for "+name).NoShrink(),
 	).Align(fluidui.AlignCenter).Fluid()
 }
 

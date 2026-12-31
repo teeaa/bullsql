@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -170,6 +171,9 @@ func TestClosingATabSelectsItsNeighbourAndCanBeUndone(t *testing.T) {
 	if got := titles(a); got != "Query 1,Query 2,Query 3" || a.active().SQL != "SELECT 2" {
 		t.Fatalf("undo gave %s with %q open", got, a.active().SQL)
 	}
+	if a.active().ID == middle {
+		t.Error("the closed tab can still end the session of the restored one")
+	}
 	if saved := b.Tabs(); !reflect.DeepEqual(saved, a.tabs) {
 		t.Errorf("saved %+v, want %+v", saved, a.tabs)
 	}
@@ -251,6 +255,85 @@ func TestBothTabRowsRenameAndClose(t *testing.T) {
 		click(t, a, row.id(0))
 		press(t, a, row.id(0), fluidui.KeyDelete)
 		is(three, three)
+	}
+}
+
+func TestTabsChangeWhileOneIsRenamed(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	for range 3 {
+		openedQuery(t, a, c, "")
+	}
+	tab := func(i int) string { return "tab-" + a.tabs.Tabs[i].ID }
+	is := func(want string) {
+		t.Helper()
+		settle(t, a)
+		settle(t, a)
+		var drawn []string
+		for _, tab := range a.tabs.Tabs {
+			if w, ok := a.ui.Lookup("tab-" + tab.ID); ok {
+				drawn = append(drawn, w.Text)
+			}
+		}
+		if _, typing := a.ui.Lookup("rename-tab"); typing || strings.Join(drawn, ",") != want || titles(a) != want {
+			t.Fatalf("got %s, showing %v, want %s", titles(a), drawn, want)
+		}
+	}
+	press(t, a, tab(2), fluidui.KeyF2)
+	a.closeTab(a.tabs.Tabs[2].ID)
+	is("Query 1,Query 2")
+
+	press(t, a, tab(0), fluidui.KeyF2)
+	a.ui.TextInput("Mine")
+	a.closeTab(a.tabs.Tabs[1].ID)
+	is("Mine")
+
+	press(t, a, tab(0), fluidui.KeyF2)
+	a.newQuery()
+	is("Mine,Query 1")
+
+	a.must(a.ui.Focus(tab(1)))
+	a.ui.KeyDown(fluidui.KeyF2, false) // the input is not there yet
+	a.closeTab(a.tabs.Tabs[1].ID)
+	is("Mine")
+	press(t, a, tab(0), fluidui.KeyF2)
+	a.ui.KeyDown(fluidui.KeyEscape, false)
+	is("Mine")
+}
+
+func TestARenamedQueryNamesItsResults(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "SELECT 1")
+	press(t, a, "tab-"+q.tab.ID, fluidui.KeyF2)
+	a.ui.TextInput("Mine")
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	settle(t, a)
+	q.run(false)
+	wait(t, a, "the result", func() bool { return q.shown().grid != nil })
+	if got := q.shown().grid.title; got != "Mine Result 1" {
+		t.Errorf("the result is named %q", got)
+	}
+}
+
+func TestAnotherWindowFollowsConnectionsAndSettings(t *testing.T) {
+	b, c := newTestBackend(t)
+	a, other := openApp(t, b), openApp(t, b)
+	c.Color, c.Emphasize = "red", true
+	if _, err := b.SaveConnection(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.changeSettings(func(s *store.Settings) { s.ConfirmRisky, s.Theme = false, "dark" })
+	settle(t, other)
+	if !emphasized(other.connection(c.ID)) || other.settings != a.settings {
+		t.Errorf("got %+v with %+v", other.connection(c.ID), other.settings)
+	}
+	if err := b.DeleteConnection(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, other)
+	if other.connection(c.ID).ID != "" {
+		t.Error("the deleted connection is still there")
 	}
 }
 
@@ -375,6 +458,54 @@ func TestEditingARowCommitsOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+func TestModifyingARowTwiceOrAfterItWent(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	runSQL(t, b, "setup", c.ID, "INSERT INTO t VALUES (1)")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	wait(t, a, "the rows", func() bool { return page.grid != nil })
+	g := page.grid
+	g.modify(0)
+	g.modify(0)
+	wait(t, a, "the row", func() bool { return !g.modifying })
+	if a.dialogs != 1 {
+		t.Errorf("it opened %d forms", a.dialogs)
+	}
+	g.modify(0)
+	b.ReleaseResults([]string{g.result.ID}) // as when the table is loaded again, before the answer is handled
+	wait(t, a, "the answer", func() bool { return !g.modifying })
+	if a.dialogs != 1 || shows(a, "no longer") {
+		t.Error("it opened a form for rows that were replaced, or complained about them")
+	}
+}
+
+func TestSettingsOpenOnce(t *testing.T) {
+	b, _ := newTestBackend(t)
+	b.notifyErr = errors.New("not here")
+	a := openApp(t, b)
+	a.openSettings()
+	settle(t, a)
+	a.openSettings()
+	if a.dialogs != 1 {
+		t.Errorf("%d dialogs are open", a.dialogs)
+	}
+	// Turning it off again before the system answered.
+	a.must(a.ui.Focus("dialog1-notify"))
+	a.ui.KeyDown(fluidui.KeySpace, false)
+	a.ui.KeyDown(fluidui.KeySpace, false)
+	if a.notifyAsks != 2 {
+		t.Fatalf("it was turned on and off %d times", a.notifyAsks)
+	}
+	time.Sleep(50 * time.Millisecond)
+	settle(t, a)
+	if a.settings.Notify || shows(a, "Notifications do not work here") {
+		t.Error("an answer that came late still counted")
+	}
+}
+
 func TestShowingAWholeValue(t *testing.T) {
 	b, c := newTestBackend(t)
 	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
@@ -392,6 +523,26 @@ func TestShowingAWholeValue(t *testing.T) {
 		if w, ok := a.ui.Lookup(fmt.Sprintf("dialog%d-value", i+1)); !ok || w.Text != want {
 			t.Errorf("column %d does not show its whole value", i)
 		}
+	}
+}
+
+// PostgreSQL allows tables without columns, and they can have rows.
+func TestTheKeyboardInARowWithoutColumns(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	wait(t, a, "the rows", func() bool { return page.grid != nil })
+	g := page.grid
+	g.result, g.widths, g.texts = (&db.Result{Rows: [][]any{{}}}).View("none"), nil, nil
+
+	for _, key := range []fluidui.Key{fluidui.KeyDown, fluidui.KeyRight, fluidui.KeyContextMenu, fluidui.KeyLeft} {
+		press(t, a, g.id, key)
+	}
+	if g.column != 0 || !g.rows.set[0] {
+		t.Errorf("the keyboard is on column %d, and the chosen rows are %v", g.column, g.rows.set)
 	}
 }
 
@@ -455,21 +606,110 @@ func TestPickingTheColumnsOfAnIndex(t *testing.T) {
 	}
 }
 
+// openDesigner shows the structure of a table.
+func openDesigner(t *testing.T, a *app, c db.Connection, table string) *designer {
+	t.Helper()
+	a.openTable(c.ID, "main", table)
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure", func() bool { return page.designer != nil && page.designer.ready })
+	settle(t, a)
+	return page.designer
+}
+
+// retype clears an input and types a text one key at a time.
+func retype(t *testing.T, a *app, id, text string) {
+	t.Helper()
+	w, _ := a.ui.Lookup(id)
+	n := len(w.Text)
+	click(t, a, id)
+	a.ui.KeyDown(fluidui.KeyEnd, false)
+	for range n {
+		a.ui.KeyDown(fluidui.KeyBackspace, false)
+		settle(t, a)
+	}
+	for _, r := range text {
+		a.ui.TextInput(string(r))
+		settle(t, a)
+	}
+	if w, _ := a.ui.Lookup(id); w.Text != text {
+		t.Fatalf("typing %q gave %q", text, w.Text)
+	}
+}
+
+func TestKeysFollowAColumnWhileItsNameIsTyped(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER, a TEXT, PRIMARY KEY (id, a))")
+	runSQL(t, b, "setup", c.ID, "CREATE INDEX x ON t (a)")
+	a := openApp(t, b)
+	d := openDesigner(t, a, c, "t")
+	retype(t, a, d.id+"-column1-name", "id2") // on the way, both columns are named id
+	if w, _ := a.ui.Lookup(d.id + "-index0-columns"); w.Text != "id2" {
+		t.Errorf("the index shows %q", w.Text)
+	}
+	d.review()
+	wait(t, a, "the plan", func() bool { return a.dialogs == 1 })
+	settle(t, a)
+	if sql, _ := a.ui.Lookup("dialog1-sql"); strings.Count(sql.Text, ";") != 1 || !strings.Contains(sql.Text, `RENAME COLUMN "a" TO "id2"`) {
+		t.Errorf("got %s", sql.Text)
+	}
+}
+
+func TestTypingTheTableOfAForeignKey(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE team (code TEXT PRIMARY KEY)")
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (a TEXT)")
+	a := openApp(t, b)
+	a.loadSchema(c.ID)
+	wait(t, a, "the tables", func() bool { return a.known(c.ID) != nil })
+	d := openDesigner(t, a, c, "t")
+	click(t, a, d.id+"-Add-foreign-key")
+	k := &d.def.ForeignKeys[0]
+	k.RefSchema = "elsewhere"
+	d.redraw()
+	settle(t, a)
+	input, _ := a.ui.Lookup(d.id + "-key0-table")
+	retype(t, a, d.id+"-key0-table", "team")
+	if now, _ := a.ui.Lookup(d.id + "-key0-table"); now != input {
+		t.Error("typing replaced the input")
+	}
+	if w, _ := a.ui.Lookup(d.id + "-key0-targets"); w.Text != "code" || k.RefSchema != "" { // SQLite has no schemas
+		t.Errorf("it refers to %q in %s", w.Text, k.RefSchema)
+	}
+	retype(t, a, d.id+"-key0-table", "teams")
+	if w, _ := a.ui.Lookup(d.id + "-key0-targets"); w.Text != "Choose columns" || k.RefSchema != "elsewhere" {
+		t.Errorf("it refers to %q in %s", w.Text, k.RefSchema)
+	}
+}
+
+func TestAnAutoIncrementColumnIsNotNullable(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (a INTEGER)")
+	a := openApp(t, b)
+	d := openDesigner(t, a, c, "t")
+	click(t, a, d.id+"-column0-auto")
+	if got := d.def.Columns[0]; !got.AutoInc || got.Nullable {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestRenamingAndRemovingColumns(t *testing.T) {
 	def := db.TableDef{
-		Columns:     []db.ColumnDef{{Name: "a", Orig: "a"}, {Name: "b", Orig: "b"}},
+		Columns:     []db.ColumnDef{{ID: "a", Name: "a", Orig: "a"}, {ID: "b", Name: "b", Orig: "b"}},
 		PrimaryKey:  []string{"a"},
 		Indexes:     []db.IndexDef{{Name: "one", Columns: []string{"b"}}, {Name: "both", Columns: []string{"a", "b"}}, {Name: "expression", Definition: "lower(b)"}},
 		ForeignKeys: []db.ForeignKey{{Columns: []string{"b"}}},
 	}
-	renamed := copyDef(def)
-	renameColumn(&renamed, "a", "z")
-	if renamed.PrimaryKey[0] != "z" || renamed.Indexes[1].Columns[0] != "z" || def.PrimaryKey[0] != "a" {
-		t.Errorf("got %+v from %+v", renamed, def)
+	swapped := copyDef(def)
+	swapped.Columns[0].Name, swapped.Columns[1].Name = "b", "a"
+	swapped = named(swapped)
+	if swapped.PrimaryKey[0] != "b" || !slices.Equal(swapped.Indexes[1].Columns, []string{"b", "a"}) || def.PrimaryKey[0] != "a" {
+		t.Errorf("got %+v from %+v", swapped, def)
 	}
 	removed := copyDef(def)
-	removed.Columns = removed.Columns[:1]
-	renameColumn(&removed, "b", "")
+	removeColumn(&removed, "b")
 	if len(removed.Indexes) != 2 || removed.Indexes[0].Name != "both" || len(removed.ForeignKeys) != 0 {
 		t.Errorf("got %+v", removed)
 	}
@@ -508,6 +748,137 @@ func TestAClonedConnectionGetsThePasswordToo(t *testing.T) {
 		}
 	}
 	t.Error("there is no clone")
+}
+
+func TestClearingAPasswordOnlyRemovesOneThatShows(t *testing.T) {
+	b, _ := newTestBackend(t)
+	password := "secret"
+	c, err := b.SaveConnection(db.Connection{Engine: db.Postgres, Name: "Main", Host: "localhost", Port: 1}, &password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	saved := func(edit func(id string)) string {
+		t.Helper()
+		a.editConnection(c)
+		id := fmt.Sprintf("dialog%d", a.dialogs)
+		edit(id)
+		click(t, a, id+"-save")
+		wait(t, a, "the connection to be saved", func() bool { _, ok := a.ui.Lookup(id); return !ok })
+		got, err := b.Password(c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	typed := func(id string) {
+		click(t, a, id+"-password")
+		a.ui.TextInput("x")
+		settle(t, a)
+		press(t, a, id+"-password", fluidui.KeyBackspace)
+	}
+
+	if got := saved(typed); got != password {
+		t.Errorf("typing and deleting a character left the password %q", got)
+	}
+	if got := saved(func(id string) {
+		click(t, a, id+"-password")
+		a.ui.TextInput("x")
+		settle(t, a)
+		click(t, a, id+"-color-red") // draws the form again
+		press(t, a, id+"-password", fluidui.KeyBackspace)
+	}); got != password {
+		t.Errorf("drawing the form in between left the password %q", got)
+	}
+	if got := saved(func(id string) {
+		click(t, a, id+"-reveal")
+		wait(t, a, "the password", func() bool { w, _ := a.ui.Lookup(id + "-password"); return w.Text == password })
+		if err := a.ui.ReplaceText(id+"-password", 0, len(password), ""); err != nil {
+			t.Fatal(err)
+		}
+	}); got != "" {
+		t.Errorf("clearing the password that shows left %q", got)
+	}
+}
+
+func TestTheResultOfATestIsAboutWhatItTested(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	a.editConnection(c)
+	tested := func() {
+		t.Helper()
+		wait(t, a, "the test", func() bool { w, ok := a.ui.Lookup("dialog1-test"); return ok && !w.Disabled })
+	}
+	works := func() bool { return shows(a, "The connection works.") }
+	click(t, a, "dialog1-test")
+	wait(t, a, "the connection to work", works)
+	click(t, a, "dialog1-file")
+	a.ui.TextInput("x")
+	click(t, a, "dialog1-color-red") // draws the form again
+	if settle(t, a); works() {
+		t.Error("it still says that the connection works after a change")
+	}
+	press(t, a, "dialog1-file", fluidui.KeyBackspace)
+
+	if err := a.ui.Focus("dialog1-test"); err != nil {
+		t.Fatal(err)
+	}
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	if err := a.ui.Focus("dialog1-file"); err != nil {
+		t.Fatal(err)
+	}
+	a.ui.TextInput("x") // while the test runs
+	settle(t, a)
+	tested()
+	if works() {
+		t.Error("it says that a connection works which it did not test")
+	}
+}
+
+func TestSavingAConnectionInUse(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, a.connections[0], "BEGIN")
+	q.run(false)
+	wait(t, a, "the transaction", func() bool { return !q.running })
+
+	file := c.File
+	c.File = ""
+	a.editConnection(c)
+	click(t, a, "dialog1-save")
+	wait(t, a, "what is missing", func() bool { return shows(a, "Choose a file first.") })
+	if a.dialogs != 1 {
+		t.Fatal("it asks about the transaction before the form is complete")
+	}
+
+	click(t, a, "dialog1-file")
+	a.ui.TextInput(file + "x")
+	settle(t, a)
+	click(t, a, "dialog1-save")
+	wait(t, a, "the question", func() bool { _, ok := a.ui.Lookup("dialog2"); return ok })
+	click(t, a, "dialog2-cancel")
+	wait(t, a, "the question to close", func() bool { _, ok := a.ui.Lookup("dialog2"); return !ok })
+	if w, _ := a.ui.Lookup("dialog1-save"); w.Disabled {
+		t.Fatal("it cannot be saved after a no")
+	}
+
+	b.mu.Lock()
+	slot := b.conns[c.ID]
+	b.mu.Unlock()
+	slot.opening.Lock() // saving waits for this
+	click(t, a, "dialog1-save")
+	wait(t, a, "the question again", func() bool { _, ok := a.ui.Lookup("dialog3"); return ok })
+	click(t, a, "dialog3-yes")
+	wait(t, a, "saving", func() bool { w, _ := a.ui.Lookup("dialog1-save"); return w.Disabled })
+	a.ui.KeyDown(fluidui.KeyEscape, false)
+	settle(t, a)
+	settle(t, a)
+	_, open := a.ui.Lookup("dialog1")
+	slot.opening.Unlock()
+	if !open {
+		t.Error("Escape closes the dialog while it saves, so an error would be lost")
+	}
+	wait(t, a, "the dialog to close", func() bool { _, ok := a.ui.Lookup("dialog1"); return !ok })
 }
 
 func TestMissing(t *testing.T) {
@@ -1140,6 +1511,19 @@ func TestARunningQueryShowsItsTime(t *testing.T) {
 	wait(t, a, "the query to stop", func() bool { return !q.running })
 }
 
+func TestAQueryThatOutlivesItsTabLeavesNothing(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n")
+	mine := func(tabID, _ string) bool { return tabID == q.tab.ID }
+	q.run(false)
+	wait(t, a, "the query to start", func() bool { return b.HasSessions(mine) })
+	q.gone.Store(true) // as if CloseTab had come just before the query started
+	a.ui.Close()
+	b.Cancel(q.tab.ID)
+	wait(t, a, "the session to end", func() bool { return !b.HasSessions(mine) })
+}
+
 func TestClickingASuggestion(t *testing.T) {
 	b, c := newTestBackend(t)
 	a := openApp(t, b)
@@ -1164,6 +1548,45 @@ func TestClickingASuggestion(t *testing.T) {
 		if e.text != want || a.ui.Focused() != e.id || e.found != nil {
 			t.Errorf("%+v: got %q, want %q", tc, e.text, want)
 		}
+	}
+}
+
+func TestMovingTheCursorClosesTheSuggestions(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	e := openedQuery(t, a, c, "x\n").editor
+	if err := a.ui.Focus(e.id); err != nil {
+		t.Fatal(err)
+	}
+	suggest := func() {
+		t.Helper()
+		e.put(2, len([]rune(e.text)), "", 2, 2)
+		a.ui.TextInput("sel")
+		wait(t, a, "the suggestions", func() bool { return len(e.found) > 0 })
+	}
+	for name, move := range map[string]func(){
+		"a click": func() {
+			at, _ := a.ui.Bounds(e.id)
+			a.ui.PointerDown(at.X+60, at.Y+12)
+			a.ui.PointerUp(at.X+60, at.Y+12)
+		},
+		"page up":   func() { a.ui.KeyDown(fluidui.KeyPageUp, false) },
+		"a command": func() { a.ui.KeyDownWithModifiers(fluidui.KeyLeft, fluidui.Modifiers{Meta: true}) },
+	} {
+		suggest()
+		move()
+		settle(t, a)
+		if _, open := a.ui.Lookup(e.id + "-found"); open || e.found != nil {
+			t.Errorf("%s leaves the suggestions open", name)
+		}
+	}
+	// Select All in the menu of the system says nothing to the editor.
+	suggest()
+	a.must(a.ui.SetSelection(e.id, 0, len([]rune(e.text))))
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	settle(t, a)
+	if e.text != "x\nsel" || e.found != nil {
+		t.Errorf("a suggestion for another place changed the text to %q", e.text)
 	}
 }
 
@@ -1196,5 +1619,109 @@ func TestTryingAgainShowsThatTheTableLoads(t *testing.T) {
 	settle(t, a)
 	if !has("grid-"+id) || has("table-"+id+"-retry") {
 		t.Error("cancelling does not go back to the rows")
+	}
+}
+
+// openedDesigner opens a table with columns id and a, and shows its structure.
+func openedDesigner(t *testing.T) (*Backend, *app, *tableTab) {
+	t.Helper()
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+	b.CloseTab("setup")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure and the rows", func() bool { return page.designer != nil && page.designer.ready && page.grid != nil })
+	return b, a, page
+}
+
+// answered gives an answer that nobody waits for any more the time to arrive.
+func answered(t *testing.T, a *app) {
+	t.Helper()
+	time.Sleep(50 * time.Millisecond)
+	settle(t, a)
+	settle(t, a)
+}
+
+func TestDeletingAConnectionAsksAboutChangesToATable(t *testing.T) {
+	_, a, page := openedDesigner(t)
+	page.designer.def.Columns = page.designer.def.Columns[:1]
+	page.designer.changed()
+	a.sidebar.deleteConnection(a.connections[0])
+	wait(t, a, "the question", func() bool { return a.dialogs == 1 })
+	settle(t, a)
+	if !shows(a, "“t” has changes to its structure") {
+		t.Error("it does not say that the changes are lost")
+	}
+	click(t, a, "dialog1-yes")
+	wait(t, a, "the tab to notice", func() bool { return shows(a, "The connection of this tab was deleted.") })
+	if len(a.unsaved(anyTab)) > 0 || a.drafts.Load() {
+		t.Error("the changes that are gone still count")
+	}
+	page.drawData() // what the answer of a cancelled load does
+	settle(t, a)
+	if !shows(a, "The connection of this tab was deleted.") {
+		t.Error("it offers to connect to a deleted connection")
+	}
+}
+
+func TestChangingToADatabaseWithoutADesigner(t *testing.T) {
+	_, a, page := openedDesigner(t)
+	page.designer.load()
+	a.connections[0].Engine = db.Redis
+	answered(t, a)
+	a.refresh()
+	settle(t, a)
+	if w, ok := a.ui.Lookup("data-" + page.tab.ID); !ok || w.Hidden {
+		t.Error("the tab is blank")
+	}
+	a.connections[0].Engine = db.SQLite
+	page.view = "structure"
+	a.refresh()
+	wait(t, a, "the structure again", func() bool { return page.designer != nil && page.designer.ready })
+}
+
+func TestClosingATableWhileItsChangesArePlanned(t *testing.T) {
+	_, a, page := openedDesigner(t)
+	page.designer.def.Columns = page.designer.def.Columns[:1]
+	page.designer.review()
+	a.dropTab(page.tab.ID)
+	answered(t, a)
+	if a.dialogs != 0 {
+		t.Error("the changes of a closed tab ask to be applied")
+	}
+}
+
+func TestClosingATableBeforeItsChangesAreApplied(t *testing.T) {
+	b, a, page := openedDesigner(t)
+	page.designer.def.Columns = page.designer.def.Columns[:1]
+	page.designer.review()
+	wait(t, a, "the plan", func() bool { return a.dialogs == 1 })
+	settle(t, a)
+	a.dropTab(page.tab.ID)
+	settle(t, a)
+	request := page.request
+	click(t, a, "dialog1-apply")
+	wait(t, a, "the change", func() bool { return shows(a, "Changed t") })
+	if page.request != request {
+		t.Error("the closed tab loads its rows")
+	}
+	if got := len(rows(t, b, a.connections[0], "SELECT * FROM pragma_table_info('t')")); got != 1 {
+		t.Errorf("there are %d columns", got)
+	}
+}
+
+func TestDroppingTheColumnThatSorts(t *testing.T) {
+	b, a, page := openedDesigner(t)
+	page.sortBy("a")
+	wait(t, a, "the sorted rows", func() bool { return page.shown.OrderBy == "a" })
+	runSQL(t, b, "setup", page.tab.ConnectionID, "ALTER TABLE t DROP COLUMN a")
+	page.applied("t")
+	wait(t, a, "the rows", func() bool { return !page.busy })
+	if page.err != "" || page.orderBy != "" {
+		t.Errorf("sorted by %q: %s", page.orderBy, page.err)
 	}
 }

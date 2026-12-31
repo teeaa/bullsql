@@ -87,6 +87,7 @@ type grid struct {
 	hoverColumn   int
 	drag          *columnDrag // while a column is made wider or narrower
 	clicks        doubleClick
+	modifying     bool // while it reads the row to modify
 }
 
 type columnDrag struct {
@@ -546,7 +547,7 @@ func (g *grid) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 		if key == fluidui.KeyLeft {
 			g.column = max(0, g.column-1)
 		} else {
-			g.column = min(len(g.widths)-1, g.column+1)
+			g.column = max(0, min(len(g.widths)-1, g.column+1)) // a table can have no columns
 		}
 		g.reveal(g.rows.head, g.column)
 		g.announce()
@@ -644,16 +645,29 @@ func (g *grid) focus() {
 }
 
 func (g *grid) modify(row int) {
-	var fields []db.Field
-	g.work(func() (err error) {
-		fields, err = g.b.EditRow(context.Background(), g.result.ID, row)
-		return err
-	}, func() {
-		g.editRow(g.result.ID, row, fields, func(result *db.ResultView) {
-			g.result, g.texts = result, nil
-			g.say("Saved the change")
-		}, g.focus)
-	})
+	if g.modifying {
+		return
+	}
+	g.modifying = true
+	id := g.result.ID
+	go func() {
+		fields, err := g.b.EditRow(context.Background(), id, row)
+		g.post(func() {
+			g.modifying = false
+			_, shown := g.ui.Lookup(g.id)
+			if _, gone := g.b.Result(id); gone != nil || !shown { // closed or replaced in the meantime
+				return
+			}
+			if err != nil {
+				g.fail(err)
+				return
+			}
+			g.editRow(id, row, fields, func(result *db.ResultView) {
+				g.result, g.texts = result, nil
+				g.say("Saved the change")
+			}, g.focus)
+		})
+	}()
 }
 
 // editRow edits one row. Nothing reaches the database before the commit button is pressed.

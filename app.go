@@ -33,6 +33,9 @@ type app struct {
 	strip   *tabStrip
 	split   map[string]float64 // how wide the panels were before the sidebar was hidden
 
+	settingsID string // the dialog with the settings
+	notifyAsks int    // how often notifications were turned on or off
+
 	drafts atomic.Bool // some table has changes that were not applied
 	sure   atomic.Bool // the user agreed to quit
 }
@@ -212,14 +215,17 @@ func (a *app) updateTab(id string, change func(*store.Tab)) {
 
 // closeTab asks first if that loses a transaction, a running query or changes to a table.
 func (a *app) closeTab(id string) {
-	a.ending("Close this tab?", "Close tab", a.unsaved(id), func(tabID, _ string) bool { return tabID == id }, func() { a.dropTab(id) })
+	this := func(tabID, _ string) bool { return tabID == id }
+	a.ending("Close this tab?", "Close tab", a.unsaved(this), this, func() { a.dropTab(id) })
 }
 
-// unsaved names the tables with changes that were not applied, in one tab or in all of them.
-func (a *app) unsaved(id string) []string {
+func anyTab(_, _ string) bool { return true }
+
+// unsaved names the tables with changes that were not applied, in these tabs.
+func (a *app) unsaved(concerns func(tabID, connectionID string) bool) []string {
 	var out []string
 	for _, tab := range a.tabs.Tabs {
-		if t, ok := a.pages[tab.ID].(*tableTab); ok && (id == "" || id == tab.ID) && t.designer != nil && t.designer.unsaved() {
+		if t, ok := a.pages[tab.ID].(*tableTab); ok && concerns(tab.ID, tab.ConnectionID) && t.designer != nil && t.designer.unsaved() {
 			out = append(out, "“"+tabTitle(tab)+"” has changes to its structure that were not applied. They will be lost.")
 		}
 	}
@@ -227,7 +233,7 @@ func (a *app) unsaved(id string) []string {
 }
 
 // noteDrafts is for mayQuit.
-func (a *app) noteDrafts() { a.drafts.Store(len(a.unsaved("")) > 0) }
+func (a *app) noteDrafts() { a.drafts.Store(len(a.unsaved(anyTab)) > 0) }
 
 // mayQuit says whether nothing is lost by quitting, or asks. The system calls it on its own thread, which the interface
 // can be waiting for, so it must not wait for the interface.
@@ -235,12 +241,12 @@ func (a *app) mayQuit(quit func()) bool {
 	if a.sure.Load() || a.opened.Load() == nil {
 		return true
 	}
-	lost := a.b.Unfinished(func(string, string) bool { return true })
+	lost := a.b.Unfinished(anyTab)
 	if len(lost) == 0 && !a.drafts.Load() {
 		return true
 	}
 	a.post(func() {
-		a.askToLose("Quit BullSQL?", "Quit", append(a.unsaved(""), lost...), func() {
+		a.askToLose("Quit BullSQL?", "Quit", append(a.unsaved(anyTab), lost...), func() {
 			a.sure.Store(true)
 			go quit()
 		})
@@ -264,6 +270,7 @@ func (a *app) dropTab(id string) {
 	a.changedTabs()
 	if t.Kind == "query" && strings.TrimSpace(t.SQL) != "" {
 		a.toast(fluidui.ToastOptions{Title: "Closed “" + t.Title + "”", Duration: 8 * time.Second, ActionLabel: "Undo", OnAction: func() {
+			t.ID = "" // the old one may still be closing
 			a.openTab(t, min(i, len(a.tabs.Tabs)))
 		}})
 	}
@@ -316,6 +323,9 @@ func (a *app) tab(t store.Tab) stripTab {
 		tip = append(tip, "Double-click to rename")
 		rename = func(title string) {
 			a.updateTab(t.ID, func(t *store.Tab) { t.Title = title })
+			if q, ok := a.pages[t.ID].(*queryTab); ok { // it has a copy
+				q.tab.Title = title
+			}
 			a.refresh()
 		}
 	}

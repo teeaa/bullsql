@@ -24,6 +24,11 @@ func TestFormatQuery(t *testing.T) {
 		{Postgres, "-- hello\nselect 1, -- one\n2; -- done\nselect 3", "-- hello\nselect\n  1, -- one\n  2; -- done\n\nselect\n  3"},
 		{Postgres, "select a->>'k', x::int, -1, 'it''s' from t", "select\n  a->>'k',\n  x::int,\n  -1,\n  'it''s'\nfrom\n  t"},
 		{Postgres, "select 'a'\n'b'", "select\n  'a'\n  'b'"}, // on one line this would be a mistake
+		{Postgres, "select /* a /* b */ select ( from ' */ 1 from t", "select\n  /* a /* b */ select ( from ' */ 1\nfrom\n  t"},
+		{SQLServer, "select /* a /* b */ from */ 1", "select\n  /* a /* b */ from */ 1"},
+		{MySQL, "select /* a /* b */ 1 from t", "select\n  /* a /* b */ 1\nfrom\n  t"}, // MySQL does not nest them
+		{MySQL, "select 5--3 from t -- a", "select\n  5--3\nfrom\n  t -- a"},
+		{MySQL, "select 5 # a\nfrom t", "select\n  5 # a\nfrom\n  t"},
 		{Postgres, "grant select, insert on t to u", "grant select,\ninsert on t to u"},
 	} {
 		got, err := FormatQuery(tc.engine, tc.in)
@@ -54,6 +59,7 @@ func TestFormatRefuses(t *testing.T) {
 		{Postgres, "select (((", "was not changed"},
 		{Postgres, "select 'a", "was not changed"},
 		{Postgres, "select 1 /* a", "was not changed"},
+		{Postgres, "select 1 /*/", "was not changed"},
 		{Postgres, "do $body$ begin  end $body$", "$body$"},
 		{MySQL, "select 1;\nDELIMITER ;;\nselect 2;;", "DELIMITER"},
 		{SQLServer, "exec p 1\ngo -- next\nexec p 2", "SQL with GO lines"},

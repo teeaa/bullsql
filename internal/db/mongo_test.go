@@ -50,7 +50,7 @@ func TestMongoParse(t *testing.T) {
 	oid, _ := bson.ObjectIDFromHex("65a000000000000000000001")
 	for in, want := range map[string]any{
 		`1`: int32(1), `-2147483649`: int64(-2147483649), `9223372036854775807`: int64(9223372036854775807), `1.0`: 1.0, `0x1F`: int32(31), `-.5e1`: -5.0,
-		`'it\'s "\n\u00e9\x41\ud83d\ude00\u{1F600}'`: "it's \"\néA😀😀", `"a\
+		`'it\'s "\n\u00e9\x41\ud83d\ude00\u{1F600}\u{0001F600}'`: "it's \"\néA😀😀😀", `"a\
 b"`: "ab",
 		`{a: 1, 'b.c': [true, null, ], "$gt": {}, 5: 'x',}`: d("a", int32(1), "b.c", bson.A{true, nil}, "$gt", bson.D{}, "5", "x"),
 		`[ /* ] */ 1, // ]
@@ -107,6 +107,8 @@ b"`: "ab",
 		`db.users.find({a: 123456789012345678901234567890})`: "",
 		`db.runCommand({})`:                                  "empty",
 		`db.users.find({a: "x)`:                              "a value",
+		`db.users.find({a: RegExp("x", 1)})`:                 "second value",
+		`db.users.find({a: BinData(0, 1)})`:                  "second value",
 		`db.x.find(` + strings.Repeat("[", 200):              "too deeply",
 		``:                                                   "Expected db",
 	} {
@@ -150,23 +152,28 @@ func TestMongoRun(t *testing.T) {
 		}
 	}
 	for stmt, want := range map[string]int64{
-		`db.t.updateMany({_id: {$lt: 3}}, {$set: {n: 5}})`:                 1, // the other has it already
-		`db.t.updateOne({_id: 9}, {$set: {n: 1}}, {upsert: true})`:         1,
-		`db.t.updateOne({_id: 3}, [{$set: {name: {$add: ["$name", 1]}}}])`: 1,
-		`db.t.deleteOne({_id: 1000})`:                                      0,
-		`db.t.createIndex({name: 1, n: -1}, {unique: true})`:               -1,
-		`db.createCollection("other")`:                                     -1,
-		`db.createView("v", "t", [{$match: {_id: 1}}])`:                    -1,
+		`db.t.updateMany({_id: {$lt: 3}}, {$set: {n: 5}})`:                                                                 1, // the other has it already
+		`db.t.updateOne({_id: 9}, {$set: {n: 1}}, {upsert: true})`:                                                         1,
+		`db.t.updateOne({_id: 3}, [{$set: {name: {$add: ["$name", 1]}}}])`:                                                 1,
+		`db.t.updateOne({_id: 3}, {$set: {ok: "$$x"}}, {let: {x: 1}, comment: "c", writeConcern: {w: 1}, hint: {_id: 1}})`: 1,
+		`db.t.deleteOne({_id: 1000})`:                                                                                      0,
+		`db.t.deleteMany({_id: 1000}, {comment: "c", writeConcern: {w: 1}, collation: {locale: "en"}})`:                    0,
+		`db.t.createIndex({name: 1, n: -1}, {unique: true})`:                                                               -1,
+		`db.createCollection("other")`:                                                                                     -1,
+		`db.createView("v", "t", [{$match: {_id: 1}}])`:                                                                    -1,
 	} {
 		if r := run(t, s, stmt); r.Affected != want || len(r.Columns) != 0 {
 			t.Errorf("%s: %+v", stmt, r)
 		}
 	}
 	for stmt, want := range map[string]string{
-		`db.t.insertOne({_id: 1})`:             "duplicate key",
-		`db.t.find({$nope: 1})`:                "$nope",
-		`db.runCommand({nope: 1})`:             "nope",
-		`db.t.updateOne({}, {$set: {_id: 5}})`: "_id",
+		`db.t.insertOne({_id: 1})`:                                "duplicate key",
+		`db.t.updateOne({_id: 1}, {$set: {n: 1}}, {multi: true})`: "multi",
+		`db.t.updateOne({_id: 1}, {$set: {n: 1}}, {updates: []})`: "updates",
+		`db.t.deleteOne({_id: 1}, {limit: 0})`:                    "limit",
+		`db.t.find({$nope: 1})`:                                   "$nope",
+		`db.runCommand({nope: 1})`:                                "nope",
+		`db.t.updateOne({}, {$set: {_id: 5}})`:                    "_id",
 	} {
 		if _, err := s.Run(t.Context(), stmt, 5); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", stmt, err)
@@ -202,6 +209,34 @@ func TestMongoRun(t *testing.T) {
 	req.OrderBy, req.Desc, req.Offset = "_id", true, 0
 	if r, err := s.Browse(t.Context(), req); err != nil || cellText(r.Rows[0][0]) != "9" {
 		t.Errorf("%v %+v", err, r)
+	}
+}
+
+func TestMongoDefinitionsRunAgain(t *testing.T) {
+	stage := `[{$match: {a: {$nin: [1, NumberLong(2), 5.0, 1e300, NaN, -Infinity, NumberDecimal("1.50"), ObjectId("65a000000000000000000001"), ISODate("2024-02-29T23:59:59.5Z"),
+		/a\/"b/i, BinData(5, "AP8="), UUID("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"), Timestamp(1, 2), MinKey, MaxKey, "[é]\n", null, true, [], {}]}}}]`
+	want, err := (&mongoParser{text: stage}).value(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := mongoText(want, "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (&mongoParser{text: text}).value(0); err != nil || fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", want) { // NaN does not equal itself
+		t.Errorf("%v\n%#v\n%#v\n%s", err, got, want, text)
+	}
+	m := freshMongo(t)
+	s := m.Session()
+	run(t, s, `db.createView("v", "t", `+stage+`)`)
+	view, err := m.Definition(t.Context(), View, m.database, "v", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, s, "db.v.drop()")
+	run(t, s, view)
+	if again, err := m.Definition(t.Context(), View, m.database, "v", ""); err != nil || again != view {
+		t.Errorf("%v: got %s, want %s", err, again, view)
 	}
 }
 

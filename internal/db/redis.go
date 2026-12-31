@@ -245,7 +245,7 @@ func redisRisk(stmt string) string {
 	case "SHUTDOWN":
 		return "Stops the server."
 	case "REPLICAOF", "SLAVEOF":
-		if len(args) != 3 || !strings.EqualFold(args[1].(string), "NO") {
+		if len(args) != 3 || !strings.EqualFold(args[1].(string), "NO") || !strings.EqualFold(args[2].(string), "ONE") {
 			return "Replaces every key on this server with those of another one."
 		}
 	}
@@ -256,6 +256,16 @@ func redisRisk(stmt string) string {
 func redisChangesSchema(stmt string) bool {
 	args, err := redisArgs(stmt)
 	return err == nil && strings.EqualFold(args[0].(string), "FUNCTION")
+}
+
+// returnsValue reports whether an OK is a stored text. The client reads it like the OK of a command that worked.
+func returnsValue(name string, args []any) bool {
+	if name == "SET" { // SET key value GET returns the old value
+		return slices.ContainsFunc(args[min(len(args), 3):], func(arg any) bool { return strings.EqualFold(arg.(string), "GET") })
+	}
+	return slices.Contains([]string{"GET", "GETDEL", "GETEX", "GETSET", "GETRANGE", "SUBSTR", "LCS", "HGET", "HRANDFIELD",
+		"LINDEX", "LPOP", "RPOP", "LMOVE", "BLMOVE", "RPOPLPUSH", "BRPOPLPUSH", "SPOP", "SRANDMEMBER", "RANDOMKEY",
+		"ECHO", "PING", "EVAL", "EVAL_RO", "EVALSHA", "EVALSHA_RO", "FCALL", "FCALL_RO"}, name)
 }
 
 func (s *redisSession) Run(ctx context.Context, stmt string, limit int) (*Result, error) {
@@ -270,6 +280,7 @@ func (s *redisSession) Run(ctx context.Context, stmt string, limit int) (*Result
 	started := time.Now()
 	r := &Result{Statement: stmt, Columns: []Column{{Name: "value"}}}
 	var reply any
+	queued := false
 	err = s.do(ctx, func(c *redis.Conn) (err error) {
 		reply, err = c.Do(ctx, args...).Result()
 		if name == "MULTI" && err == nil {
@@ -277,6 +288,7 @@ func (s *redisSession) Run(ctx context.Context, stmt string, limit int) (*Result
 		} else if slices.Contains([]string{"EXEC", "DISCARD", "RESET"}, name) {
 			s.multi = false
 		}
+		queued = s.multi && reply == "QUEUED"
 		if err == nil && name == "RESET" {
 			s.database = 0
 		}
@@ -307,7 +319,7 @@ func (s *redisSession) Run(ctx context.Context, stmt string, limit int) (*Result
 			r.Rows = append(r.Rows, []any{redisCell(value)})
 		}
 	default:
-		if v == "OK" || v == "QUEUED" {
+		if queued || v == "OK" && !returnsValue(name, args) {
 			r.Columns, r.Affected, r.Notice = []Column{}, -1, v.(string)
 			break
 		}
@@ -464,7 +476,8 @@ var redisReads = map[any]struct {
 	"stream": {"XLEN", 1000, func(key string) []any { return []any{"XRANGE", key, "-", "+"} }},
 }
 
-// redisEach runs a command for each key at once. It leaves out those that are nil.
+// redisEach runs a command for each key at once. It leaves out those that are nil,
+// and the reply is nil for a key that has got another type since it was asked for.
 func redisEach(ctx context.Context, c *redis.Conn, keys []string, command func(i int, key string) []any) ([]any, error) {
 	p := c.Pipeline()
 	sent, out := make([]*redis.Cmd, len(keys)), make([]any, len(keys))
@@ -479,7 +492,7 @@ func redisEach(ctx context.Context, c *redis.Conn, keys []string, command func(i
 			continue
 		}
 		v, err := cmd.Result()
-		if err != nil && !errors.Is(err, redis.Nil) {
+		if err != nil && !errors.Is(err, redis.Nil) && !redis.HasErrorPrefix(err, "WRONGTYPE") {
 			return nil, err
 		}
 		out[i] = v
@@ -502,51 +515,55 @@ func (s *redisSession) Browse(ctx context.Context, req BrowseRequest) (*Result, 
 				seen[key] = true
 				return again
 			})
-			if req.Limit > 0 { // one more tells whether there are more
-				keys = keys[:min(len(keys), req.Limit+1-len(r.Rows))]
-			}
-			types, err := redisEach(ctx, c, keys, func(_ int, key string) []any { return []any{"TYPE", key} })
-			if err != nil {
-				return err
-			}
-			ttls, err := redisEach(ctx, c, keys, func(_ int, key string) []any { return []any{"TTL", key} })
-			if err != nil {
-				return err
-			}
-			sizes, err := redisEach(ctx, c, keys, func(i int, key string) []any {
-				if how, ok := redisReads[types[i]]; ok {
-					return []any{how.size, key}
+			for rest := keys; len(rest) > 0; {
+				keys := rest
+				if req.Limit > 0 { // one more tells whether there are more
+					keys = rest[:min(len(rest), req.Limit+1-len(r.Rows))]
 				}
-				return nil
-			})
-			if err != nil {
-				return err
-			}
-			values, err := redisEach(ctx, c, keys, func(i int, key string) []any {
-				how := redisReads[types[i]]
-				if size, ok := sizes[i].(int64); ok && size <= how.limit {
-					return how.read(key)
+				rest = rest[len(keys):] // needed if some of the others are gone
+				types, err := redisEach(ctx, c, keys, func(_ int, key string) []any { return []any{"TYPE", key} })
+				if err != nil {
+					return err
 				}
-				if types[i] != "none" {
-					r.Notice = "Values that are very large or of a special type are left empty. Read them with a command."
+				ttls, err := redisEach(ctx, c, keys, func(_ int, key string) []any { return []any{"TTL", key} })
+				if err != nil {
+					return err
 				}
-				return nil
-			})
-			if err != nil {
-				return err
-			}
-			for i, key := range keys {
-				if types[i] == "none" { // expired since the scan
-					continue
+				sizes, err := redisEach(ctx, c, keys, func(i int, key string) []any {
+					if how, ok := redisReads[types[i]]; ok {
+						return []any{how.size, key}
+					}
+					return nil
+				})
+				if err != nil {
+					return err
 				}
-				if ttls[i] == int64(-1) {
-					ttls[i] = nil
+				values, err := redisEach(ctx, c, keys, func(i int, key string) []any {
+					how := redisReads[types[i]]
+					if size, ok := sizes[i].(int64); ok && size <= how.limit {
+						return how.read(key)
+					}
+					if types[i] != "none" {
+						r.Notice = "Values that are very large or of a special type are left empty. Read them with a command."
+					}
+					return nil
+				})
+				if err != nil {
+					return err
 				}
-				r.Rows = append(r.Rows, []any{redisCell(key), types[i], ttls[i], sizes[i], redisCell(values[i])})
-			}
-			if req.Limit > 0 && len(r.Rows) > req.Limit {
-				r.Rows, r.Truncated = r.Rows[:req.Limit], true
-				return errStop
+				for i, key := range keys {
+					if types[i] == "none" || ttls[i] == int64(-2) { // expired since the scan
+						continue
+					}
+					if ttls[i] == int64(-1) {
+						ttls[i] = nil
+					}
+					r.Rows = append(r.Rows, []any{redisCell(key), types[i], ttls[i], sizes[i], redisCell(values[i])})
+				}
+				if req.Limit > 0 && len(r.Rows) > req.Limit {
+					r.Rows, r.Truncated = r.Rows[:req.Limit], true
+					return errStop
+				}
 			}
 			return nil
 		})

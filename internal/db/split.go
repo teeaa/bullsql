@@ -41,6 +41,7 @@ type syntax struct {
 	reserved    string         // words that FormatCase writes in capitals
 	words       string         // more words to suggest
 	lowersNames bool           // names without quotes become lower case, and names compare exactly
+	dotsNest    bool           // a.b is always field b of a, never column b of table a
 	// risk replaces the rules of SQL in Risk, for engines without it.
 	risk func(stmt string) string
 	// changesSchema does the same for changesSchema.
@@ -281,11 +282,6 @@ func (s *Splitter) Next() (Statement, error) {
 			err = s.until(r, escapes)
 		case r == '[' && s.syntax.brackets:
 			err = s.until(']', false)
-			for err == nil && s.peek("]") { // doubled, so the name goes on
-				if _, err = s.read(); err == nil {
-					err = s.until(']', false)
-				}
-			}
 		case r == '$' && s.syntax.dollarQuotes && !isWord(s.prev):
 			err = s.dollarQuote()
 		case r == '/' && s.syntax.javascript && s.startsPattern():
@@ -341,13 +337,13 @@ func (s *Splitter) delimiterCommand() bool {
 	return delimiterRE.Match(b)
 }
 
-var goRE = regexp.MustCompile(`(?i)^([ \t]*GO)[ \t]*(?:--[^\n]*)?(?:\r?\n|$)`)
+var goRE = regexp.MustCompile(`(?i)^([ \t]*GO)[ \t]*(?:--|\r?\n|($))`)
 
 // goCommand returns the length of a GO that has the line to itself, or 0. "GO 5"
 // is not recognised, so that it fails instead of running once.
 func (s *Splitter) goCommand() int {
-	b, _ := s.r.Peek(64)
-	if m := goRE.FindSubmatch(b); m != nil {
+	b, err := s.r.Peek(512)
+	if m := goRE.FindSubmatch(b); m != nil && (m[2] == nil || errors.Is(err, io.EOF)) { // the text ends there, or only what was read
 		return len(m[1])
 	}
 	return 0
@@ -404,13 +400,14 @@ func (s *Splitter) comment(r rune, at int) (bool, error) {
 	return true, err
 }
 
+// until reads up to the closing quote. A doubled quote does not close anything.
 func (s *Splitter) until(quote rune, escapes bool) error {
 	for {
 		r, err := s.read()
-		if err != nil || r == quote { // a doubled quote just opens the next string
+		if err != nil || r == quote && !s.peek(string(quote)) {
 			return err
 		}
-		if r == '\\' && escapes {
+		if r == quote || r == '\\' && escapes {
 			if _, err := s.read(); err != nil {
 				return err
 			}

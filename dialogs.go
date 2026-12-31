@@ -60,10 +60,10 @@ func (s *screen) editConnection(c db.Connection) {
 	}
 	shown, busy, worked, problem := false, "", false, ""
 	var redraw func()
-	redraw = s.dialog(dialogOptions{title: title, width: 512, stay: true, focus: "dialog" + strconv.Itoa(s.dialogs+1) + "-name"}, func(id string, closeDialog func()) []fluidui.Element {
+	redraw = s.dialog(dialogOptions{title: title, width: 512, stay: true, focus: "dialog" + strconv.Itoa(s.dialogs+1) + "-name", busy: func() bool { return busy == "save" }}, func(id string, closeDialog func()) []fluidui.Element {
 		quiet := func() { // what it says is about the old values
 			s.show(id+"-message", false)
-			problem = ""
+			worked, problem = false, ""
 			if w, ok := s.ui.Lookup(id + "-name"); ok {
 				w.Placeholder = defaultName(c)
 			}
@@ -82,15 +82,20 @@ func (s *screen) editConnection(c db.Connection) {
 			if shown {
 				value, icon, does = saved, lucide.EyeOff, "Hide "
 			}
+			keeps := c.ID != "" && !shown && (password == nil || *password != "") // left empty, the saved one stays
 			if password != nil {
 				value = *password
 			} else if shown {
 				placeholder = "None saved"
-			} else {
+			}
+			if keeps {
 				placeholder = "Leave as saved"
 			}
 			input := fluidui.NewInput(fluidui.InputProps{Value: value, Placeholder: placeholder, OnChange: func(text string) {
 				password = &text
+				if keeps && text == "" {
+					password = nil
+				}
 				quiet()
 			}}).ID(id + "-password").AccessibleName(label).Grow(1).MinWidth(fluidui.Px(0))
 			input.Widget.Password = !shown
@@ -100,15 +105,19 @@ func (s *screen) editConnection(c db.Connection) {
 					redraw()
 					return
 				}
-				s.work(func() (err error) { saved, err = s.b.Password(c.ID); return err }, func() { shown = true; redraw() })
+				got := ""
+				s.work(func() (err error) { got, err = s.b.Password(c.ID); return err }, func() { saved, shown = got, true; redraw() })
 			})).Gap(4))
 		}
-		attempt := func(kind string, work func() error, done func()) {
-			if problem = missing(c); problem != "" {
-				worked = false
+		complete := func() bool {
+			worked, problem = false, missing(c)
+			if problem != "" {
 				redraw()
-				return
 			}
+			return problem == ""
+		}
+		// attempt runs work on another thread, so it may not use what the form still changes.
+		attempt := func(kind string, work func() error, done func()) {
 			busy = kind
 			redraw()
 			go func() {
@@ -140,7 +149,7 @@ func (s *screen) editConnection(c db.Connection) {
 		form := []fluidui.Element{
 			muted(about),
 			field("Database type", choice(id+"-engine", c.Engine, engines, func(engine string) {
-				c.Engine, c.Port, problem = engine, engineOf(engine).port, ""
+				c.Engine, c.Port, worked, problem = engine, engineOf(engine).port, false, ""
 				if c.Port == 0 {
 					c.Host = ""
 				} else {
@@ -176,7 +185,7 @@ func (s *screen) editConnection(c db.Connection) {
 					path := ""
 					s.work(func() (err error) { path, err = ask(); return err }, func() {
 						if path != "" {
-							c.File, problem = path, ""
+							c.File, worked, problem = path, false, ""
 							redraw()
 						}
 					})
@@ -203,23 +212,44 @@ func (s *screen) editConnection(c db.Connection) {
 		}
 		return append(form, buttons(append(row,
 			fluidui.Button("Test connection").ID(id+"-test").Variant(fluidui.Outline).Disabled(busy != "").OnClick(func() {
-				attempt("test", func() error { return s.b.TestConnection(context.Background(), c, password) }, func() { worked = true; redraw() })
+				if !complete() {
+					return
+				}
+				tested, typed := c, password
+				attempt("test", func() error { return s.b.TestConnection(context.Background(), tested, typed) }, func() {
+					worked = c == tested && password == typed
+					redraw()
+				})
 			}),
 			fluidui.Button("Save connection").ID(id+"-save").Disabled(busy != "").OnClick(func() {
-				next := c
+				if !complete() {
+					return
+				}
+				next, typed := c, password
 				next.Name = cmp.Or(strings.TrimSpace(c.Name), defaultName(c), e.label)
-				ends := s.b.leadsElsewhere(next, password)
-				s.ending("Save and disconnect?", "Save connection", nil, func(_, connectionID string) bool { return ends && connectionID == c.ID }, func() {
+				ends := s.b.leadsElsewhere(next, typed)
+				save := func() {
 					if ends {
 						s.stopSchema(c.ID)
 					}
-					attempt("save", func() (err error) { next, err = s.b.SaveConnection(next, password); return err }, func() {
+					attempt("save", func() (err error) { next, err = s.b.SaveConnection(next, typed); return err }, func() {
 						closeDialog()
 						if ends {
 							s.forgetSchema(next.ID)
 						}
 						s.reloadConnections()
 					})
+				}
+				busy = "save" // not s.ending, so that nothing else starts while it finds out what is lost
+				redraw()
+				s.losing(func(_, connectionID string) bool { return ends && connectionID == next.ID }, func(lost []string) {
+					if len(lost) == 0 {
+						save()
+						return
+					}
+					busy = ""
+					redraw()
+					s.askToLose("Save and disconnect?", "Save connection", lost, save)
 				})
 			}),
 		)...))
@@ -262,6 +292,10 @@ func (s *screen) colorPicker(id string, c *db.Connection, changed func()) fluidu
 // Settings
 
 func (a *app) openSettings() {
+	if _, open := a.ui.Lookup(a.settingsID); open { // the shortcut also works then
+		return
+	}
+	a.settingsID = fmt.Sprintf("dialog%d", a.dialogs+1)
 	set := func(change func(*store.Settings)) { a.changeSettings(change) }
 	a.dialog(dialogOptions{title: "Settings", description: "Changes are saved right away.", width: 460}, func(id string, _ func()) []fluidui.Element {
 		row := func(name, label, hint string, control fluidui.Element) fluidui.Element {
@@ -316,12 +350,17 @@ func (a *app) openSettings() {
 			group("Queries",
 				tick("-risky", "Warn before risky queries", "UPDATE or DELETE without WHERE, DROP, TRUNCATE, and importing SQL files", s.ConfirmRisky, func(on bool) { set(func(s *store.Settings) { s.ConfirmRisky = on }) }),
 				tick("-notify", "Notify when long queries finish", "After 10 seconds or more, while BullSQL is in the background", s.Notify, func(on bool) {
+					a.notifyAsks++
+					ask := a.notifyAsks
 					go func() { // the system may ask first
 						var err error
 						if on {
 							err = a.b.AllowNotifications()
 						}
 						a.post(func() {
+							if ask != a.notifyAsks { // it was changed again while the system asked
+								return
+							}
 							if err != nil {
 								a.fail(err)
 								if w, ok := a.ui.Lookup(id + "-notify"); ok {
@@ -422,6 +461,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 				name = req.Tables[0]
 			}
 			redraw()
+			file := path // the input still works until it is drawn again
 			progress := func(n int64) {
 				unit := "row"
 				if !export && format == "sql" {
@@ -438,7 +478,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 				if export {
 					saved, err = s.b.Export(context.Background(), c.ID, name, req, progress)
 				} else {
-					err = s.b.Import(context.Background(), c.ID, path, req, progress)
+					err = s.b.Import(context.Background(), c.ID, file, req, progress)
 				}
 				s.post(func() {
 					running = false
@@ -513,7 +553,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 			out = append(out, field("Table", s.suggestInput(id+"-table", "Table", table, options, func(text string) {
 				table = text
 				s.enable(id+"-start", ready())
-			})))
+			}, running)))
 		} else if export && at != everySchema && len(options) > 0 {
 			label := func() string {
 				if len(tables) == 0 {

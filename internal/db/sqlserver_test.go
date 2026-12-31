@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -54,6 +55,14 @@ func TestSQLServerBatches(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	run(t, s, "SELECT TOP 5 * FROM t")
+}
+
+func TestVariantsHoldNumbersOrBytes(t *testing.T) {
+	for text, isNumber := range map[string]bool{"1.50": true, "-7": true, "true": false, "null": false, "{}": false, `"a"`: false} {
+		if _, ok := mssqlValue([]byte(text), "SQL_VARIANT").(json.Number); ok != isNumber {
+			t.Errorf("%s is a number: %v", text, ok)
+		}
+	}
 }
 
 func TestSQLServerDesigner(t *testing.T) {

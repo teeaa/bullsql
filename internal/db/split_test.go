@@ -26,6 +26,7 @@ func TestSplit(t *testing.T) {
 		{"comments", Postgres, "select 1 -- a;b\n, 2 /* ; /* ; */ ; */; select 3", []string{"select 1 -- a;b\n, 2 /* ; /* ; */ ; */", "select 3"}},
 		{"backslash is literal", Postgres, `select 'a\'; select 2`, []string{`select 'a\'`, "select 2"}},
 		{"escape string", Postgres, `select E'a\';b'; select 2`, []string{`select E'a\';b'`, "select 2"}},
+		{"doubled quote in an escape string", Postgres, `select E'a''b\'; drop table t; --'; select '''', '', 'a''\'; select 2`, []string{`select E'a''b\'; drop table t; --'`, `select '''', '', 'a''\'`, "select 2"}},
 		{"identifier ending in e", Postgres, `select type'a\'; select 2`, []string{`select type'a\'`, "select 2"}},
 		{"dollar quotes", Postgres, "do $x$ begin; $$ ; end $x$; select $1; select 2", []string{"do $x$ begin; $$ ; end $x$", "select $1", "select 2"}},
 		{"atomic body", Postgres, "create or replace function f() returns int begin atomic select case when true then 1 end; select 2; end; select 3", []string{"create or replace function f() returns int begin atomic select case when true then 1 end; select 2; end", "select 3"}},
@@ -42,6 +43,8 @@ func TestSplit(t *testing.T) {
 		{"duckdb", DuckDB, `select {'a;': [1]}, $$;$$, e'\';'; from t; select '\';`, []string{`select {'a;': [1]}, $$;$$, e'\';'`, "from t", `select '\'`}},
 		{"go", SQLServer, "select 1\nGO\n\n go -- done\r\nselect 2 -- x\ngo\r\nselect 'a\ngo\n', 1 as going\nGo", []string{"select 1", "-- done\r\nselect 2 -- x", "select 'a\ngo\n', 1 as going"}},
 		{"go with a count is not skipped", SQLServer, "select 1;\nGO 5", []string{"select 1", "GO 5"}},
+		{"go with a count far away", SQLServer, "select 1;\nGO" + strings.Repeat(" ", 600) + "5", []string{"select 1", "GO" + strings.Repeat(" ", 600) + "5"}},
+		{"go with a long comment", SQLServer, "select 1\nGO --" + strings.Repeat("-", 600) + "\nselect 2", []string{"select 1", "--" + strings.Repeat("-", 600) + "\nselect 2"}},
 		{"go elsewhere", Postgres, "select 1\ngo\n", []string{"select 1\ngo"}},
 		{"doubled bracket", SQLServer, "select [a]];b], [c]; select 2", []string{"select [a]];b], [c]", "select 2"}},
 		{"backslash is literal in T-SQL", SQLServer, `select N'a\'; select 2`, []string{`select N'a\'`, "select 2"}},
@@ -58,6 +61,27 @@ func TestSplit(t *testing.T) {
 	} {
 		if got := texts(Split(tc.engine, tc.in)); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestReadsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		engine, sql string
+		want        bool
+	}{
+		{Postgres, "select 'delete', \"update\" from t -- insert", true},
+		{Postgres, "(select 1) union (select 2)", true},
+		{Postgres, "with a as (delete from t returning *) select * from a", false},
+		{Postgres, "with a as (select $$'$$ as x), b as (delete from t where name = 'foo' returning *) select * from b", false},
+		{Postgres, `with a as (select E'\'' as x), b as (delete from t where name = 'foo' returning *) select * from b`, false},
+		{Postgres, "/* a /* b */ select */ drop table t", false},
+		{SQLServer, "select * from t /* a /* b */ ' */ delete from u where name = 'x'", false},
+		{SQLServer, "select [delete] from t", true},
+		{Postgres, "", false},
+	} {
+		if got := readsOnly(tc.engine, tc.sql); got != tc.want {
+			t.Errorf("%s: %v", tc.sql, got)
 		}
 	}
 }

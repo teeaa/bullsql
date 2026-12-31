@@ -236,7 +236,7 @@ func (m *mysqlDialect) defaultSQL(value, colType, extra string) string {
 			return value
 		}
 		return "(" + strings.ReplaceAll(value, `\'`, `'`) + ")"
-	case mysqlNumericRE.MatchString(colType), strings.HasPrefix(value, "b'"), strings.HasPrefix(value, "0x") && isBinaryType(colType):
+	case mysqlNumericRE.MatchString(colType), isBinaryType(colType) && (strings.HasPrefix(value, "b'") || strings.HasPrefix(value, "0x")):
 		return value
 	}
 	return mysqlString(value)

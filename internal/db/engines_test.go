@@ -493,6 +493,34 @@ func TestExportImportRoundTrip(t *testing.T) {
 	})
 }
 
+// What a table needs from another schema has to be in the file, and its numbers have to go on.
+func TestExportingOneTableBringsWhatItNeeds(t *testing.T) {
+	scripts := map[string][2]string{ // the schema of the table, and what makes it
+		"duckdb":   {"other", `CREATE SCHEMA other; CREATE TYPE mood AS ENUM ('a'); CREATE SEQUENCE other."od d" START 5; CREATE TABLE other.t (id INT DEFAULT nextval('other."od d"'), m mood)`},
+		"postgres": {"public", `CREATE SCHEMA other; CREATE SCHEMA types; CREATE TYPE types.mood AS ENUM ('a'); CREATE SEQUENCE other."od d" START 5; CREATE TABLE t (id INT DEFAULT nextval('other."od d"'), m types.mood)`},
+	}
+	eachEngine(t, func(t *testing.T, name string) {
+		script, ok := scripts[name]
+		if !ok {
+			return
+		}
+		dbs := fresh(t, name, 2)
+		insert := "INSERT INTO " + dbs[0].table(script[0], "t") + " (m) VALUES ('a')"
+		runAll(t, dbs[0], script[1]+";"+insert+";"+insert)
+		path, req := filepath.Join(t.TempDir(), "x.sql"), TransferRequest{Format: "sql", Schema: script[0], Tables: []string{"t"}}
+		file, _ := export(t, dbs[0], path, req)
+		if err := dbs[1].Import(t.Context(), path, req, func(int64) {}); err != nil {
+			t.Fatalf("%v\n%s", err, file)
+		}
+		runAll(t, dbs[1], insert)
+		s := dbs[1].Session()
+		defer s.Close()
+		if got := rowsJSON(t, run(t, s, "SELECT id FROM "+dbs[1].table(script[0], "t")+" ORDER BY id")); got != "{ \"id\": 5 }\n{ \"id\": 6 }\n{ \"id\": 7 }\n" {
+			t.Errorf("got %s\n%s", got, file)
+		}
+	})
+}
+
 func TestResultsShowExactValues(t *testing.T) {
 	want := map[string][]string{
 		Postgres: {`"big": 4611686018427387903`, `"num": 12345678901234567890.12345678901234567890`, `"b": "0x00ff27"`, `"j": { "a": [ 1, null, "é" ] }`, `"d": "infinity"`, `"num": "NaN"`, `"ok": false`, `"f": "-Infinity"`},

@@ -279,12 +279,12 @@ func (sqliteDialect) stream(ctx context.Context, s *sqlSession, stmt string, _ i
 	if err != nil {
 		return 0, err
 	}
-	defer func() { rows.Close() }()
+	defer rows.Close()
 	cols, err := columns(rows)
 	if err != nil {
 		return 0, err
 	}
-	if readsOnly(stmt) && slices.ContainsFunc(cols, func(c Column) bool {
+	if readsOnly(SQLite, stmt) && slices.ContainsFunc(cols, func(c Column) bool {
 		return c.Type == "DATE" || c.Type == "DATETIME" || c.Type == "TIMESTAMP"
 	}) {
 		// The driver rewrites text in date columns. An expression has no declared
@@ -303,6 +303,7 @@ func (sqliteDialect) stream(ctx context.Context, s *sqlSession, stmt string, _ i
 		if err != nil {
 			return 0, err
 		}
+		defer rows.Close()
 	}
 	value := func(v any, _ string) any { return normalise(v, "BLOB") } // the only value that arrives as bytes
 	if err := readRows(rows, cols, value, onColumns, onRow); err != nil || len(cols) > 0 {

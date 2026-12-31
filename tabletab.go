@@ -65,6 +65,11 @@ func (t *tableTab) editable(c db.Connection) bool {
 
 func (t *tableTab) refresh() {
 	id, c := t.tab.ID, t.connection(t.tab.ConnectionID)
+	// Changes come back if the connection gets its old engine again, but not after it was deleted.
+	if t.designer != nil && (c.ID == "" || engineOf(c.Engine).designer == nil && !t.designer.unsaved()) {
+		t.designer = nil
+		t.noteDrafts()
+	}
 	if c.ID == "" {
 		t.show("structure-"+id, false)
 		t.show("views-"+id, false)
@@ -74,6 +79,9 @@ func (t *tableTab) refresh() {
 	}
 	editable := t.editable(c)
 	views := t.tab.Table != "" && editable
+	if t.tab.Table != "" && !editable {
+		t.view = "data" // there is no way back to it without the switch
+	}
 	t.show("views-"+id, views)
 	if views {
 		t.fill("views-"+id, fluidui.FlexRow(fluidui.NewTabs(fluidui.TabsProps{
@@ -109,7 +117,7 @@ func (t *tableTab) refresh() {
 func (t *tableTab) applied(name string) {
 	t.tab.Table = name
 	t.updateTab(t.tab.ID, func(tab *store.Tab) { tab.Table = name })
-	t.page = 0
+	t.page, t.orderBy, t.desc = 0, "", false // the column may be gone
 	t.load()
 	t.loadSchema(t.tab.ConnectionID)
 }
@@ -219,6 +227,9 @@ func (t *tableTab) cancelButton() fluidui.Element {
 
 func (t *tableTab) drawData() {
 	id, c := "data-"+t.tab.ID, t.connection(t.tab.ConnectionID)
+	if c.ID == "" {
+		return // refresh says that it was deleted
+	}
 	if !t.b.Connected(c.ID) && (t.grid == nil || t.err != "") {
 		t.due = true
 		t.fill(id, t.notConnected("connect-"+t.tab.ID, c))

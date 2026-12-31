@@ -32,13 +32,28 @@ func lexemes(engine, text string) ([]lexeme, error) {
 	}
 	var out []lexeme
 	end, depth := 0, 0
-	for _, m := range s.tokens.FindAllStringSubmatchIndex(text, -1) {
-		l := lexeme{token{text: text[m[0]:m[1]], kind: 'p'}, text[end:m[0]]}
-		end = m[1]
+	const spaces = " \t\n\f\r"
+	for rest := strings.TrimLeft(text, spaces); rest != ""; rest = strings.TrimLeft(text[end:], spaces) {
+		m := s.tokens.FindStringSubmatchIndex(rest)
+		length, comment := commentOrDollarQuote(s, rest)
+		switch {
+		case comment:
+			length = len(strings.TrimSuffix(rest[:length], "\n"))
+		case m[2] >= 0: // Splitter knows better, as with the minus signs of 5--3 in MySQL
+			length = 1
+		default:
+			length = m[1]
+		}
+		start := len(text) - len(rest)
+		l := lexeme{token{text: rest[:length], kind: 'p'}, text[end:start]}
+		end = start + length
 		first, _ := utf8.DecodeRuneInString(l.text)
 		switch {
-		case m[2] >= 0:
+		case comment:
 			l.kind = 'c'
+			if strings.HasPrefix(l.text, "/*") && (len(l.text) < 4 || !strings.HasSuffix(l.text, "*/")) {
+				return nil, errUnreadable
+			}
 		case m[4] >= 0:
 			l.kind = 's'
 		case m[6] >= 0:

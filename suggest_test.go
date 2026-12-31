@@ -37,15 +37,17 @@ func labels(options []suggestion) string {
 func TestSuggestCalls(t *testing.T) {
 	n := names{home: "shop", keywords: strings.Fields("find findOne drop $match"), schemas: []db.Schema{
 		{Name: "bookclub", Tables: []db.Table{testTable("books", "_id", "title")}},
-		{Name: "shop", Tables: []db.Table{testTable("users", "_id", "name", "first-name"), testTable("user-log")}},
+		{Name: "shop", Tables: []db.Table{testTable("users", "_id", "name", "first-name"), testTable("user-log"), testTable("[raw]", "size")}},
 	}}
 	for _, tc := range []struct{ text, want string }{ // "|" marks the cursor
-		{"db.|", "users user-log find findOne drop $match"},
+		{"db.|", "users user-log [raw] find findOne drop $match"},
 		{"db.us|", "users user-log"},
 		{`db.getSiblingDB("bookclub").b|`, "books"},
 		{"db.users.f|", "find findOne"},
 		{"db.users.find({n|", "name"},
 		{`db.getSiblingDB("bookclub").getCollection("books").find({t|`, "title"},
+		{`db.getCollection("[").find({s|`, ""}, // brackets are part of the name here
+		{`db.getCollection("[raw]").find({s|`, "size"},
 		{"db.users.drop(); db.nothing.find({n|", ""},
 		{"db.users.aggregate([{$m|", "$match"},
 		{"db.users.find({ |", ""},

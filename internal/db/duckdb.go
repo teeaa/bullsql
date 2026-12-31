@@ -65,7 +65,7 @@ func (duckdbDialect) stream(ctx context.Context, s *sqlSession, stmt string, lim
 	first := firstWord(stmt)
 	reads := slices.Contains([]string{"SELECT", "FROM", "VALUES", "TABLE"}, first)
 	var mistake error
-	if reads || first == "WITH" && readsOnly(stmt) {
+	if reads || first == "WITH" && readsOnly(DuckDB, stmt) {
 		// This fails for what cannot be a subquery, and for mistakes, which then get their own message below.
 		var described [][]string
 		if described, mistake = lookup(ctx, s.conn, "DESCRIBE (\n"+stmt+"\n)"); mistake == nil && len(described) > 0 {
@@ -204,10 +204,10 @@ func (duckdbDialect) listColumns(ctx context.Context, c *sqlConn) ([][]string, e
 
 // listFunctions lists macros. Those with several versions have a row for each, told apart by their parameters.
 func (duckdbDialect) listFunctions(ctx context.Context, c *sqlConn) ([][]string, error) {
-	return lookup(ctx, c.db, `SELECT schema_name, function_name, CASE function_type WHEN 'macro' THEN '`+ScalarFunction+`' ELSE '`+TableFunction+`' END, parameters::VARCHAR,
+	return lookup(ctx, c.db, `SELECT schema_name, function_name, CASE function_type WHEN 'macro' THEN '`+ScalarFunction+`' ELSE '`+TableFunction+`' END, list_zip(parameters, parameter_types)::VARCHAR,
 			unnest(CASE WHEN len(parameters) = 0 THEN [''] ELSE parameters END), unnest(CASE WHEN len(parameters) = 0 THEN [''] ELSE parameter_types END)
 		FROM duckdb_functions() WHERE `+duckdbScope+` AND NOT internal AND function_type IN ('macro', 'table_macro')
-		ORDER BY schema_name, function_name, function_type, len(parameters), parameters::VARCHAR, generate_subscripts(CASE WHEN len(parameters) = 0 THEN [''] ELSE parameters END, 1)`, "")
+		ORDER BY schema_name, function_name, function_type, len(parameters), 4, generate_subscripts(CASE WHEN len(parameters) = 0 THEN [''] ELSE parameters END, 1)`, "")
 }
 
 func (duckdbDialect) definition(ctx context.Context, c *sqlConn, kind, schema, name, _ string) (string, error) {
@@ -536,17 +536,20 @@ func (dialect duckdbDialect) dump(d *dump) {
 	}
 	d.header()
 	d.stmt("BEGIN")
-	if len(d.req.Tables) == 0 {
-		for _, r := range d.query("SELECT schema_name FROM duckdb_schemas() WHERE "+duckdbScope+" AND schema_name <> 'main' ORDER BY 1", d.req.Schema) {
+	for _, r := range d.query("SELECT schema_name FROM duckdb_schemas() WHERE "+duckdbScope+" AND schema_name <> 'main' ORDER BY 1", d.req.Schema) {
+		if len(d.req.Tables) == 0 || slices.ContainsFunc(tables, func(t []string) bool { return t[0] == r[0] }) {
 			d.stmt("CREATE SCHEMA IF NOT EXISTS " + c.ident(r[0]))
 		}
+	}
+	if len(d.req.Tables) == 0 { // the SQL of a table spells its ENUMs out
 		for _, r := range d.query("SELECT schema_name, type_name, array_to_string(list_transform(labels, lambda x: '''' || replace(x, '''', '''''') || ''''), ', ')"+from("duckdb_types()")+"AND labels IS NOT NULL ORDER BY 1, 2", d.req.Schema) {
 			d.stmt("CREATE TYPE " + c.table(r[0], r[1]) + " AS ENUM (" + r[2] + ")")
 		}
 	}
-	for _, r := range d.query("SELECT sequence_name, sql FROM duckdb_sequences() WHERE "+duckdbScope+" ORDER BY schema_name, 1", d.req.Schema) {
+	for _, r := range d.query("SELECT sequence_name, schema_name, sql FROM duckdb_sequences() WHERE "+duckdbScope+" ORDER BY 2, 1", d.req.Schema) {
 		if len(d.req.Tables) == 0 || slices.ContainsFunc(tables, func(t []string) bool { return strings.Contains(t[2], r[0]) }) {
-			d.stmt(strings.TrimSuffix(r[1], ";"))
+			// DuckDB leaves out the schema and the quotes. It does start at the next value.
+			d.stmt("CREATE SEQUENCE " + c.table(r[1], r[0]) + strings.TrimPrefix(strings.TrimSuffix(r[2], ";"), "CREATE SEQUENCE "+r[0]))
 		}
 	}
 	for _, r := range sorted {

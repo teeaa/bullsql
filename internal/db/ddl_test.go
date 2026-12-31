@@ -55,6 +55,14 @@ func column(def *TableDef, name string) *ColumnDef {
 	return &ColumnDef{}
 }
 
+func TestMySQLDefaultsThatLookLikeBits(t *testing.T) {
+	for _, tc := range [][3]string{{"b'1'", "bit(1)", "b'1'"}, {"b'1'", "varchar(9)", "'b''1'''"}, {"0x00ff", "varbinary(9)", "0x00ff"}, {"0x00ff", "varchar(9)", "'0x00ff'"}} {
+		if got := (&mysqlDialect{}).defaultSQL(tc[0], tc[1], ""); got != tc[2] {
+			t.Errorf("%s in %s became %s", tc[0], tc[1], got)
+		}
+	}
+}
+
 func TestDesigner(t *testing.T) {
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]
@@ -148,6 +156,42 @@ func TestDesigner(t *testing.T) {
 		})
 		if !reflect.DeepEqual(def.PrimaryKey, []string{"a"}) {
 			t.Errorf("primary key: %v", def.PrimaryKey)
+		}
+	})
+}
+
+// Most engines take a and A for the same name, so one has to be out of the way before a column gets the other.
+func TestRenamingToANameInAnotherCase(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		runAll(t, c, "CREATE TABLE t (a INT, b INT, c INT); INSERT INTO t VALUES (1, 2, 3)")
+		change(t, c, "t", func(d *TableDef) { d.Columns[0].Name, d.Columns[1].Name, d.Columns[2].Name = "B", "d", "C" })
+		change(t, c, "t", func(d *TableDef) { d.Columns[0].Name, d.Columns[1].Name = "D", "b" })
+		s := c.Session()
+		defer s.Close()
+		if got := rowsJSON(t, run(t, s, "SELECT * FROM t")); got != `{ "D": 1, "b": 2, "C": 3 }`+"\n" {
+			t.Errorf("got %s", got)
+		}
+	})
+}
+
+func TestPostgresCountsOnFromNegativeNumbers(t *testing.T) {
+	eachEngine(t, func(t *testing.T, name string) {
+		c := fresh(t, name, 1)[0]
+		if c.engine != Postgres {
+			t.Skip()
+		}
+		s := c.Session()
+		defer s.Close()
+		for table, first := range map[string]string{"empty": "1", "negative": "1", "positive": "8"} {
+			runAll(t, c, "CREATE TABLE "+table+" (id INT, x INT)")
+			if row := map[string]string{"negative": "-5", "positive": "7"}[table]; row != "" {
+				run(t, s, "INSERT INTO "+table+" VALUES ("+row+")")
+			}
+			change(t, c, table, func(d *TableDef) { d.Columns[0].AutoInc, d.Columns[0].Nullable = true, false })
+			if got := cellText(run(t, s, "INSERT INTO "+table+" (x) VALUES (1) RETURNING id").Rows[0][0]); got != first {
+				t.Errorf("%s: the next number is %s, not %s", table, got, first)
+			}
 		}
 	})
 }
