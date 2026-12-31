@@ -420,7 +420,7 @@ func (q *queryTab) execute(c db.Connection, statements []db.Statement) {
 	q.running = true
 	q.at, q.of, q.began = 1, len(statements), time.Now()
 	q.cancelled.Store(false)
-	limit, started := q.rowLimit(), time.Now()
+	limit, title, started := q.rowLimit(), q.tab.Title+" finished", time.Now()
 	q.refresh()
 	showProgress := func() { q.setText("progress-"+q.tab.ID, q.progress()) }
 	done := make(chan struct{})
@@ -443,7 +443,7 @@ func (q *queryTab) execute(c db.Connection, statements []db.Statement) {
 				q.b.CloseTab(q.tab.ID)
 			}
 		}()
-		grids := 0
+		grids, last := 0, ""
 		for i, s := range statements {
 			if q.gone.Load() {
 				return
@@ -462,16 +462,22 @@ func (q *queryTab) execute(c db.Connection, statements []db.Statement) {
 				if rest := len(statements) - i - 1; rest > 0 {
 					text += "\n" + count(int64(rest), "later statement") + " did not run."
 				}
+				last = text
 				q.post(func() { q.tell(target, message{s.Text, text, true}) })
 				break
 			}
+			last = summary(result)
 			extra := grids > 0
 			if len(result.Columns) > 0 {
 				grids++
 			}
 			q.post(func() { q.took(target, s.Text, result, extra) })
 		}
-		q.post(func() { q.finished(c, statements, target, started) })
+		if !q.gone.Load() && !q.cancelled.Load() && time.Since(started) >= longRun {
+			// Not in finished: posted work waits while the window is hidden or minimised.
+			q.work(func() error { return q.b.NotifyFinished(title, last) }, nil)
+		}
+		q.post(func() { q.finished(c, statements) })
 	}()
 }
 
@@ -504,7 +510,7 @@ func (q *queryTab) took(target *pane, statement string, result *db.ResultView, e
 	q.tell(target, m)
 }
 
-func (q *queryTab) finished(c db.Connection, statements []db.Statement, target *pane, started time.Time) {
+func (q *queryTab) finished(c db.Connection, statements []db.Statement) {
 	q.running = false
 	if q.gone.Load() {
 		return
@@ -512,10 +518,6 @@ func (q *queryTab) finished(c db.Connection, statements []db.Statement, target *
 	q.refresh()
 	if q.schemas[c.ID] == nil || slices.ContainsFunc(statements, func(s db.Statement) bool { return s.ChangesSchema }) {
 		q.loadSchema(c.ID)
-	}
-	if !q.cancelled.Load() && time.Since(started) >= longRun && len(target.messages) > 0 {
-		title, last := q.tab.Title+" finished", target.messages[len(target.messages)-1].text
-		q.work(func() error { return q.b.NotifyFinished(title, last) }, nil)
 	}
 }
 
