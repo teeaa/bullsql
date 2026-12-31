@@ -593,7 +593,7 @@ func (s *screen) transferDialog(target transferTarget, export bool) {
 			for _, note := range notes {
 				text += "\nNot included: " + note
 			}
-			out = append(out, readOnly(id+"-said", text))
+			out = append(out, s.readOnly(id+"-said", text))
 		}
 		if running {
 			return append(out, buttons(fluidui.NewSpinner(), fluidui.Text("").Muted().ID(id+"-done"), spacer(),

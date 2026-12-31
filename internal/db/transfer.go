@@ -48,7 +48,7 @@ func (c *sqlConn) Export(ctx context.Context, path string, req TransferRequest, 
 
 func (s *sqlSession) exportCSV(ctx context.Context, w io.Writer, req TransferRequest, progress func(int64)) error {
 	if len(req.Tables) != 1 {
-		return errors.New("choose one table to export as CSV")
+		return errors.New("Choose one table to export as CSV.")
 	}
 	out := csv.NewWriter(w)
 	var n int64
@@ -121,7 +121,7 @@ func (s *sqlSession) importSQL(ctx context.Context, r io.Reader, req TransferReq
 		if _, err := s.exec(ctx, stmt.Text); err != nil {
 			outcome := "Nothing was imported."
 			if !atomic {
-				outcome = fmt.Sprintf("The %d statements before it were already applied, because this database cannot undo them.", n-1)
+				outcome = appliedBefore(n - 1)
 			}
 			return fmt.Errorf("Statement %d failed: %w\n\n%s\n\n%s", n, err, shorten(stmt.Text), outcome)
 		}
@@ -136,6 +136,17 @@ func (s *sqlSession) importSQL(ctx context.Context, r io.Reader, req TransferReq
 	return err
 }
 
+// appliedBefore says what stays after a failed import that cannot be undone.
+func appliedBefore(n int64) string {
+	switch n {
+	case 0:
+		return "Nothing was imported."
+	case 1:
+		return "The statement before it was already applied, because this database cannot undo it."
+	}
+	return fmt.Sprintf("The %d statements before it were already applied, because this database cannot undo them.", n)
+}
+
 func shorten(s string) string {
 	if r := []rune(s[:min(len(s), 2000)]); len(r) > 300 || len(s) > 2000 {
 		return string(r[:min(len(r), 300)]) + "…"
@@ -146,7 +157,7 @@ func shorten(s string) string {
 // importCSV adds rows to an existing table, matching the header to its columns.
 func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferRequest, progress func(int64)) error {
 	if len(req.Tables) != 1 {
-		return errors.New("choose the table to import into")
+		return errors.New("Choose the table to import into.")
 	}
 	c, table := s.c, req.Tables[0]
 	def, err := c.TableDef(ctx, req.Schema, table)
@@ -160,7 +171,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 	in := csv.NewReader(br)
 	header, err := in.Read()
 	if errors.Is(err, io.EOF) {
-		return errors.New("the file is empty")
+		return errors.New("The file is empty.")
 	}
 	if err != nil {
 		return err
@@ -175,7 +186,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 			at = find(func(s string) bool { return strings.EqualFold(s, strings.TrimSpace(name)) })
 		}
 		if at < 0 {
-			return fmt.Errorf("the table has no column named %q. The first line of the file must hold column names.", name)
+			return fmt.Errorf("The table has no column named %q. The first line of the file must hold column names.", name)
 		}
 		header[i], cols[i] = def.Columns[at].Name, def.Columns[at]
 		binary[i] = c.dialect.isBinary(def.Columns[at].Type) || def.Columns[at].Type == "" // SQLite allows columns without a type
@@ -213,7 +224,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 		}
 		q.WriteString(")")
 		if _, err := s.conn.ExecContext(ctx, q.String(), args...); err != nil {
-			return fmt.Errorf("rows %d to %d: %w\nNothing was imported.", n-int64(rows)+1, n, mssqlError(pgError(err, "", 0)))
+			return fmt.Errorf("Rows %d to %d: %w\nNothing was imported.", n-int64(rows)+1, n, mssqlError(pgError(err, "", 0)))
 		}
 		args = args[:0]
 		progress(n)

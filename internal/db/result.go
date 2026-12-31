@@ -23,7 +23,7 @@ type Column struct {
 type Result struct {
 	Statement  string
 	Columns    []Column
-	Rows       [][]any // nil, bool, int64, float64, json.Number, json.RawMessage, string or []byte
+	Rows       [][]any // nil, bool, int64, float64, json.Number, json.RawMessage, string or []byte. Not nil after a search that has no columns
 	Truncated  bool
 	Affected   int64 // -1 if the database does not say
 	DurationMS int64
@@ -97,7 +97,7 @@ func (r *Result) Pick(rows, columns []int) (*Result, error) {
 	}
 	for n, c := range columns {
 		if c < 0 || c >= len(r.Columns) {
-			return nil, fmt.Errorf("column %d is not in this result", c)
+			return nil, fmt.Errorf("Column %d is not in this result.", c)
 		}
 		out.Columns[n] = r.Columns[c]
 		for i, row := range all {
@@ -118,9 +118,17 @@ func cellText(v any) string {
 	case json.RawMessage:
 		return string(v)
 	case float64:
-		return strconv.FormatFloat(v, 'g', -1, 64)
+		return floatText(v, 64)
 	}
 	return fmt.Sprint(v)
+}
+
+// floatText writes the shortest digits that read back as v. Large numbers get an exponent from 1e+21, as in JSON.
+func floatText(v float64, bits int) string {
+	if size := math.Abs(v); size >= 1 && size < 1e21 {
+		return strconv.FormatFloat(v, 'f', -1, bits)
+	}
+	return strconv.FormatFloat(v, 'g', -1, bits)
 }
 
 // number keeps the digits the database sent, or falls back to text for
@@ -143,7 +151,7 @@ func rawJSON(s string) any {
 func normalise(v any, dbType string) any {
 	switch v := v.(type) {
 	case float32:
-		return number(strconv.FormatFloat(float64(v), 'g', -1, 32))
+		return number(floatText(float64(v), 32))
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return fmt.Sprint(v)

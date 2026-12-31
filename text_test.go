@@ -42,6 +42,9 @@ func TestNextName(t *testing.T) {
 func TestSummary(t *testing.T) {
 	for want, r := range map[string]*db.Result{
 		"1 row returned in 1 ms, more available. Careful": {Columns: []db.Column{{Name: "id"}}, Rows: [][]any{{"1"}}, DurationMS: 1, Truncated: true, Notice: "Careful"},
+		"0 rows returned in 1 ms":                         {Rows: [][]any{}, DurationMS: 1}, // MongoDB and DynamoDB have no columns then
+		"2 rows returned in 1 ms":                         {Rows: [][]any{{}, {}}, DurationMS: 1},
+		"0 rows affected in 1 ms":                         {DurationMS: 1},
 		"2,000 rows affected in 1 ms":                     {Affected: 2000, DurationMS: 1},
 		"Done in 1 ms. OK":                                {Affected: -1, DurationMS: 1, Notice: "OK"},
 	} {

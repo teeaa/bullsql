@@ -121,7 +121,7 @@ func mssqlValue(v any, dbType string) any {
 	switch v := v.(type) {
 	case float64:
 		if dbType == "REAL" { // widened by the driver
-			return number(strconv.FormatFloat(v, 'g', -1, 32))
+			return number(floatText(v, 32))
 		}
 	case time.Time:
 		switch dbType {

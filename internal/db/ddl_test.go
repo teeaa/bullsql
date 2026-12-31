@@ -268,6 +268,24 @@ DELETE FROM p WHERE id = 3;`)
 	}
 }
 
+func TestSQLiteRefusesForeignKeysThatRowsBreak(t *testing.T) {
+	c := fresh(t, "sqlite", 1)[0]
+	runAll(t, c, "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE kid (pid INTEGER); INSERT INTO kid VALUES (7)")
+	def, err := c.TableDef(t.Context(), "main", "kid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.ForeignKeys = []ForeignKey{{Columns: []string{"pid"}, RefTable: "p", RefColumns: []string{"id"}}}
+	plan, err := c.Plan(t.Context(), *def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "The change would leave rows whose foreign key points to nothing.\nNothing was changed."
+	if err := c.Apply(t.Context(), plan); err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+}
+
 // A rebuild that replaces every column has nothing to copy, but must not lose the rows.
 func TestRebuildReplacesEveryColumn(t *testing.T) {
 	for _, engine := range []string{"sqlite", "duckdb"} {
@@ -308,19 +326,19 @@ func TestRebuildReplacesEveryColumn(t *testing.T) {
 func TestPlanRejectsIncompleteTables(t *testing.T) {
 	c := fresh(t, "sqlite", 1)[0]
 	for want, edit := range map[string]func(*TableDef){
-		"needs a name":                 func(d *TableDef) { d.Name = "" },
-		"at least one column":          func(d *TableDef) { d.Columns = nil },
-		"every column needs a name":    func(d *TableDef) { d.Columns[1].Name = "" },
-		"two columns are named":        func(d *TableDef) { d.Columns[1].Name = "a" },
-		"the primary key uses column":  func(d *TableDef) { d.PrimaryKey = []string{"gone"} },
-		"index ix uses column":         func(d *TableDef) { d.Indexes = []IndexDef{{Name: "ix", Columns: []string{"gone"}}} },
-		"index ix needs at least":      func(d *TableDef) { d.Indexes = []IndexDef{{Name: "ix"}} },
-		"needs a table to refer to":    func(d *TableDef) { d.ForeignKeys = []ForeignKey{{Columns: []string{"a"}}} },
-		"foreign key to p uses column": func(d *TableDef) { d.ForeignKeys = []ForeignKey{{RefTable: "p", Columns: []string{"gone"}}} },
+		"The table needs a name.":                      func(d *TableDef) { d.Name = "" },
+		"The table needs at least one column.":         func(d *TableDef) { d.Columns = nil },
+		"Every column needs a name.":                   func(d *TableDef) { d.Columns[1].Name = "" },
+		"Two columns are named a.":                     func(d *TableDef) { d.Columns[1].Name = "a" },
+		"The primary key uses column":                  func(d *TableDef) { d.PrimaryKey = []string{"gone"} },
+		"Index ix uses column":                         func(d *TableDef) { d.Indexes = []IndexDef{{Name: "ix", Columns: []string{"gone"}}} },
+		"Index ix needs at least one column.":          func(d *TableDef) { d.Indexes = []IndexDef{{Name: "ix"}} },
+		"Every foreign key needs a table to refer to.": func(d *TableDef) { d.ForeignKeys = []ForeignKey{{Columns: []string{"a"}}} },
+		"The foreign key to p uses column":             func(d *TableDef) { d.ForeignKeys = []ForeignKey{{RefTable: "p", Columns: []string{"gone"}}} },
 	} {
 		def := TableDef{Schema: "main", Name: "t", Columns: []ColumnDef{{Name: "a", Type: "TEXT"}, {Name: "b", Type: "TEXT"}}}
 		edit(&def)
-		if _, err := c.Plan(t.Context(), def); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := c.Plan(t.Context(), def); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: got %v", want, err)
 		}
 	}

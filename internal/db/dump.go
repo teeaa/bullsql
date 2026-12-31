@@ -104,7 +104,7 @@ func (d *dump) data(from, insert string, literals []string) {
 		}
 		for _, cell := range cells {
 			if cell == nil { // a real NULL arrives as the word NULL
-				d.err = fmt.Errorf("a value in %s is too large for the server to export", from)
+				d.err = fmt.Errorf("A value in %s is too large for the server to export.", from)
 				return
 			}
 			d.printf("%s%s", sep, cell)

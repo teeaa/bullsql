@@ -165,7 +165,12 @@ func pgValue(oid uint32, s string) any {
 	switch oid {
 	case pgtype.BoolOID:
 		return s == "t"
-	case pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID, pgtype.OIDOID, pgtype.Float4OID, pgtype.Float8OID, pgtype.NumericOID:
+	case pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID, pgtype.OIDOID, pgtype.Float8OID, pgtype.NumericOID:
+		return number(s)
+	case pgtype.Float4OID:
+		if v, err := strconv.ParseFloat(s, 32); err == nil && strings.Contains(s, "e+") { // the server writes one from 1e+06
+			return number(floatText(v, 32))
+		}
 		return number(s)
 	case pgtype.JSONOID, pgtype.JSONBOID:
 		return rawJSON(s)

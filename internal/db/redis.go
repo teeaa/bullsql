@@ -137,7 +137,7 @@ func (s *redisSession) connect(ctx context.Context) error {
 			case conn := <-only:
 				return conn, nil
 			default:
-				return nil, errors.New("the server closed the connection")
+				return nil, errors.New("The server closed the connection.")
 			}
 		},
 		DialerRetries: 1, MaxRetries: -1, ReadTimeout: -1, WriteTimeout: -1, DisableIdentity: true,

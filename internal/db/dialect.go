@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -88,7 +89,9 @@ func (standard) literal(v any) string {
 		return "NULL"
 	case []byte:
 		return "x'" + hex.EncodeToString(v) + "'"
-	case int64, float64, json.Number, bool:
+	case float64: // not as shown: SQLite would compare large ones as whole numbers, digit by digit
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	case int64, json.Number, bool:
 		return cellText(v)
 	}
 	return "'" + strings.ReplaceAll(cellText(v), "'", "''") + "'"

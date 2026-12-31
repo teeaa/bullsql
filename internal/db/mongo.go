@@ -280,7 +280,10 @@ func mongoText(v any, indent string) (string, error) {
 // sample guesses the fields of a collection from its first documents, because nothing declares them.
 func (m *mongoConn) sample(ctx context.Context, database, collection string) []ColumnInfo {
 	cols := []ColumnInfo{}
-	cursor, err := m.client.Database(database).RunCommandCursor(ctx, bson.D{{Key: "find", Value: collection}, {Key: "limit", Value: 20}, {Key: "maxTimeMS", Value: 2000}})
+	// A slow view must not hold up the rest. The driver sends the deadline as maxTimeMS, and the server refuses a second one.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cursor, err := m.client.Database(database).RunCommandCursor(ctx, bson.D{{Key: "find", Value: collection}, {Key: "limit", Value: 20}})
 	if err != nil {
 		return cols
 	}
@@ -471,7 +474,7 @@ func mongoColumns(docs []bson.D) []Column {
 
 // documents fills in the result. A field that is missing looks like one that is null.
 func (r *Result) documents(docs []bson.D) error {
-	r.Columns = mongoColumns(docs)
+	r.Columns, r.Rows = mongoColumns(docs), make([][]any, 0, len(docs))
 	for _, doc := range docs {
 		row, err := mongoRow(doc, r.Columns)
 		if err != nil {
@@ -530,6 +533,9 @@ func mongoType(v any) string {
 	return "other"
 }
 
+// mongoExponent finds the large numbers in the JSON of the driver, which writes an exponent from 1E+06. It matches strings to skip them.
+var mongoExponent = regexp.MustCompile(`"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?E\+\d+`)
+
 // mongoCell keeps scalars as they are and turns nested values into JSON.
 func mongoCell(v any) (any, error) {
 	switch v := v.(type) {
@@ -557,12 +563,22 @@ func mongoCell(v any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(data[len(`{"v":`) : len(data)-1]), nil
+	return json.RawMessage(mongoExponent.ReplaceAllFunc(data[len(`{"v":`):len(data)-1], func(found []byte) []byte {
+		f, err := strconv.ParseFloat(string(found), 64)
+		if err != nil { // a string
+			return found
+		}
+		text := floatText(f, 64)
+		if !strings.ContainsAny(text, ".e") { // the driver marks whole floating-point numbers like this
+			text += ".0"
+		}
+		return []byte(text)
+	})), nil
 }
 
 func (m *mongoConn) Export(ctx context.Context, path string, req TransferRequest, progress func(int64)) ([]string, error) {
 	if len(req.Tables) != 1 {
-		return nil, errors.New("choose one collection to export")
+		return nil, errors.New("Choose one collection to export.")
 	}
 	err := writeFile(path, func(w io.Writer) error {
 		cursor, err := m.client.Database(req.Schema).Collection(req.Tables[0]).Find(ctx, bson.D{})
@@ -590,7 +606,7 @@ func (m *mongoConn) Export(ctx context.Context, path string, req TransferRequest
 
 func (m *mongoConn) Import(ctx context.Context, path string, req TransferRequest, progress func(int64)) error {
 	if len(req.Tables) != 1 {
-		return errors.New("choose the collection to import into")
+		return errors.New("Choose the collection to import into.")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -720,7 +736,7 @@ func (m *mongoConn) UpdateRow(ctx context.Context, r *Result, row int, changes [
 	filter, set := bson.D{{Key: "_id", Value: r.mongo.ids[row]}}, bson.D{}
 	for _, c := range changes {
 		if c.Column < 0 || c.Column >= len(r.Columns) {
-			return nil, fmt.Errorf("column %d is not in this result", c.Column)
+			return nil, fmt.Errorf("Column %d is not in this result.", c.Column)
 		}
 		name := r.Columns[c.Column].Name
 		old := lookupKey(doc, name)

@@ -131,9 +131,13 @@ func (d *dynamoConn) Run(ctx context.Context, stmt string, limit int) (*Result, 
 		query = s[0].body()
 	}
 	in := &dynamodb.ExecuteStatementInput{Statement: &query, ReturnConsumedCapacity: types.ReturnConsumedCapacityTotal}
-	isSelect := firstWord(query) == "SELECT"
-	if isSelect && limit > 0 {
-		in.Limit = aws.Int32(int32(limit) + 1) // one more tells whether there are more
+	if firstWord(query) != "SELECT" {
+		r.Affected = -1
+	} else {
+		r.Rows = [][]any{}
+		if limit > 0 {
+			in.Limit = aws.Int32(int32(limit) + 1) // one more tells whether there are more
+		}
 	}
 	var items []map[string]types.AttributeValue
 	var units float64
@@ -266,7 +270,7 @@ type dynamoLine struct{ Item json.RawMessage }
 
 func (d *dynamoConn) Export(ctx context.Context, path string, req TransferRequest, progress func(int64)) ([]string, error) {
 	if len(req.Tables) != 1 {
-		return nil, errors.New("choose one table to export")
+		return nil, errors.New("Choose one table to export.")
 	}
 	err := writeFile(path, func(w io.Writer) error {
 		enc := json.NewEncoder(w)
@@ -300,7 +304,7 @@ func (d *dynamoConn) Export(ctx context.Context, path string, req TransferReques
 
 func (d *dynamoConn) Import(ctx context.Context, path string, req TransferRequest, progress func(int64)) error {
 	if len(req.Tables) != 1 {
-		return errors.New("choose the table to import into")
+		return errors.New("Choose the table to import into.")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -319,14 +323,14 @@ func (d *dynamoConn) Import(ctx context.Context, path string, req TransferReques
 			}
 			at := done + int64(len(batch)) + 1
 			if err != nil {
-				return fmt.Errorf("item %d: %w (%d items were imported)", at, err, done)
+				return fmt.Errorf("Item %d: %w\nThe first %d items were imported.", at, err, done)
 			}
 			if line.Item == nil {
-				return fmt.Errorf(`item %d has no "Item" field; expected one {"Item": {…}} object per line (%d items were imported)`, at, done)
+				return fmt.Errorf("Item %d has no \"Item\" field. Each line has to be one object, written as {\"Item\": {…}}.\nThe first %d items were imported.", at, done)
 			}
 			item, err := attributevalue.UnmarshalMapJSON(line.Item)
 			if err != nil {
-				return fmt.Errorf("item %d: %w (%d items were imported)", at, err, done)
+				return fmt.Errorf("Item %d: %w\nThe first %d items were imported.", at, err, done)
 			}
 			batch = append(batch, types.WriteRequest{PutRequest: &types.PutRequest{Item: item}})
 		}
@@ -458,7 +462,7 @@ func (d *dynamoConn) UpdateRow(ctx context.Context, r *Result, row int, changes 
 	}
 	for _, c := range changes {
 		if c.Column < 0 || c.Column >= len(old) {
-			return nil, fmt.Errorf("column %d is not in this result", c.Column)
+			return nil, fmt.Errorf("Column %d is not in this result.", c.Column)
 		}
 		name := r.Columns[c.Column].Name
 		like, locked := dynamoKind(r, keys, c.Column, old[c.Column])

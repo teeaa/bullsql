@@ -490,7 +490,7 @@ func (d *designer) plan(want db.TableDef, sql []string) {
 			}
 			out = append(out, fluidui.Text("This permanently deletes the data in "+columns+strings.Join(dropped, ", ")+".").Tone(fluidui.ToneDestructive).Fluid())
 		}
-		out = append(out, readOnly(id+"-sql", script).WithSyntax("sql"))
+		out = append(out, d.readOnly(id+"-sql", script).WithSyntax("sql"))
 		if problem != "" {
 			out = append(out, d.problem(id+"-problem", problem))
 		}

@@ -148,7 +148,7 @@ func (sqliteDialect) plan(c *sqlConn, have, want TableDef, d diff) ([]string, er
 		return nil, fmt.Errorf("SQLite has to rebuild the table for this change, and the editor cannot carry over its %s clause. Make this change with SQL.", have.noRebuild)
 	}
 	if rebuild && (len(d.renames) > 0 || want.Name != have.Orig) && (len(have.triggers) > 0 || complexIndex) {
-		return nil, errors.New("this table has triggers or special indexes. Apply the renames first, then the other changes.")
+		return nil, errors.New("This table has triggers or special indexes. Apply the renames first, then the other changes.")
 	}
 
 	var stmts []string
@@ -398,7 +398,7 @@ func (sqliteDialect) beforeImport(ctx context.Context, s *sqlSession, _ Transfer
 	return func() error {
 		now, err := s.exec(ctx, "PRAGMA foreign_key_check")
 		if err == nil && now > broken {
-			err = errors.New("the file leaves rows whose foreign key points to nothing. Nothing was imported.")
+			err = errors.New("The file leaves rows whose foreign key points to nothing. Nothing was imported.")
 		}
 		return err
 	}, err

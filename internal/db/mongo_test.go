@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -186,8 +187,14 @@ func TestMongoRun(t *testing.T) {
 		t.Errorf("exactly the limit: %v %+v", err, r)
 	}
 
-	schemas, err := m.Schema(t.Context())
-	if err != nil || len(schemas) != 1 || len(schemas[0].Tables) != 3 || schemas[0].Tables[1].Name != "t" || !schemas[0].Tables[2].View || !schemas[0].Tables[1].Columns[0].PK {
+	if r := run(t, s, `db.t.find({name: "nobody"})`); r.Rows == nil || len(r.Rows) != 0 {
+		t.Errorf("a search without matches: %+v", r)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute) // the app sets a deadline, which changes what the driver sends
+	defer cancel()
+	schemas, err := m.Schema(ctx)
+	if err != nil || len(schemas) != 1 || len(schemas[0].Tables) != 3 || schemas[0].Tables[1].Name != "t" || !schemas[0].Tables[2].View || len(schemas[0].Tables[1].Columns) == 0 || !schemas[0].Tables[1].Columns[0].PK {
 		t.Fatalf("%v %+v", err, schemas)
 	}
 	view, err := m.Definition(t.Context(), View, m.database, "v", "")
@@ -209,6 +216,28 @@ func TestMongoRun(t *testing.T) {
 	req.OrderBy, req.Desc, req.Offset = "_id", true, 0
 	if r, err := s.Browse(t.Context(), req); err != nil || cellText(r.Rows[0][0]) != "9" {
 		t.Errorf("%v %+v", err, r)
+	}
+}
+
+func TestMongoSearchWithoutMatches(t *testing.T) {
+	var r Result
+	if err := r.documents(nil); err != nil || r.Rows == nil || len(r.Rows) != 0 {
+		t.Errorf("%v %+v", err, r)
+	}
+}
+
+func TestLargeFloatsInMongoDocumentsHaveNoExponent(t *testing.T) {
+	dec, err := bson.ParseDecimal128("1E+30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := mongoCell(bson.A{2500000.5, bson.D{{Key: "1E+08", Value: -100000000.5}}, 1e8, 1e300, 5.0, 1e-7, int64(100000000), `\" 1E+08`, dec, math.Inf(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[2500000.5,{"1E+08":-100000000.5},100000000.0,1e+300,5.0,1E-07,100000000,"\\\" 1E+08",{"$numberDecimal":"1E+30"},{"$numberDouble":"Infinity"}]`
+	if cellText(got) != want {
+		t.Errorf("got %s, want %s", cellText(got), want)
 	}
 }
 

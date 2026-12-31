@@ -392,7 +392,7 @@ func (r *Result) keyColumns(keys []string, same func(a, b string) bool) ([]int, 
 
 func (r *Result) row(i int) ([]any, error) {
 	if i < 0 || i >= len(r.Rows) {
-		return nil, fmt.Errorf("row %d is not in this result", i)
+		return nil, fmt.Errorf("Row %d is not in this result.", i)
 	}
 	return r.Rows[i], nil
 }
@@ -520,7 +520,7 @@ func (s *sqlSession) UpdateRow(ctx context.Context, r *Result, row int, changes 
 	next, set := slices.Clone(old), []string{}
 	for _, c := range changes {
 		if c.Column < 0 || c.Column >= len(old) {
-			return nil, fmt.Errorf("column %d is not in this result", c.Column)
+			return nil, fmt.Errorf("Column %d is not in this result.", c.Column)
 		}
 		if next[c.Column], err = s.typed(r.Columns[c.Column], old[c.Column], c.Value); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Columns[c.Column].Name, err)

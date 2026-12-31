@@ -74,7 +74,7 @@ func (c *sqlConn) TableDef(ctx context.Context, schema, table string) (*TableDef
 		Columns: []ColumnDef{}, PrimaryKey: []string{}, Indexes: []IndexDef{}, ForeignKeys: []ForeignKey{}}
 	err := c.dialect.loadTable(ctx, c, t)
 	if err == nil && len(t.Columns) == 0 {
-		err = fmt.Errorf("table %s was not found", table)
+		err = fmt.Errorf("Table %s was not found.", table)
 	}
 	return t, err
 }
@@ -103,7 +103,7 @@ func (c *sqlConn) Apply(ctx context.Context, stmts []string) error {
 	for i, stmt := range stmts {
 		rows, err := run(stmt)
 		if err == nil && stmt == check && rows > broken {
-			err = errors.New("the change would leave rows whose foreign key points to nothing")
+			err = errors.New("The change would leave rows whose foreign key points to nothing.")
 		}
 		if err != nil && !c.dialect.undoesTableChanges() && i > 0 {
 			return fmt.Errorf("%w\nStatement %d of %d failed. This database cannot undo the ones before it.", err, i+1, len(stmts))

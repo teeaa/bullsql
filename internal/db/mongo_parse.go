@@ -707,7 +707,7 @@ func mongoConstruct(name string, args bson.A) (any, error) {
 		case int32, int64, float64:
 			text = fmt.Sprint(v)
 		default:
-			return nil, errors.New("this needs text or a number")
+			return nil, errors.New("This needs text or a number.")
 		}
 	}
 	switch len(args) {
@@ -730,7 +730,7 @@ func mongoConstruct(name string, args bson.A) (any, error) {
 			if _, isText := args[0].(string); !isText {
 				ms, err := strconv.ParseInt(text, 10, 64)
 				if err != nil {
-					return nil, errors.New("this needs whole milliseconds")
+					return nil, errors.New("This needs whole milliseconds.")
 				}
 				return bson.DateTime(ms), nil
 			}
@@ -741,7 +741,7 @@ func mongoConstruct(name string, args bson.A) (any, error) {
 	case 2:
 		second, isText := args[1].(string)
 		if !isText && (name == "RegExp" || name == "BinData") {
-			return nil, errors.New("the second value has to be text")
+			return nil, errors.New("The second value has to be text.")
 		}
 		switch name {
 		case "RegExp":
@@ -749,23 +749,23 @@ func mongoConstruct(name string, args bson.A) (any, error) {
 		case "BinData":
 			kind, err := strconv.ParseUint(text, 10, 8)
 			if err != nil {
-				return nil, errors.New("the first value has to be a number below 256")
+				return nil, errors.New("The first value has to be a number below 256.")
 			}
 			data, err := base64.StdEncoding.DecodeString(second)
 			return bson.Binary{Subtype: byte(kind), Data: data}, err
 		case "Timestamp":
 			seconds, err := strconv.ParseUint(text, 10, 32)
 			if err != nil {
-				return nil, errors.New("this needs two whole numbers")
+				return nil, errors.New("This needs two whole numbers.")
 			}
 			counter, err := strconv.ParseUint(fmt.Sprint(args[1]), 10, 32)
 			if err != nil {
-				return nil, errors.New("this needs two whole numbers")
+				return nil, errors.New("This needs two whole numbers.")
 			}
 			return bson.Timestamp{T: uint32(seconds), I: uint32(counter)}, nil
 		}
 	}
-	return nil, errors.New("this is not a value that can be used here")
+	return nil, errors.New("This is not a value that can be used here.")
 }
 
 var mongoDates = []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05.999999999", "2006-01-02T15:04", "2006-01-02 15:04:05.999999999", "2006-01-02"}

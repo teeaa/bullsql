@@ -309,7 +309,7 @@ func (*mysqlDialect) dump(d *dump) {
 		schema = c.database
 	}
 	if schema == "" {
-		d.err = fmt.Errorf("choose a database to export")
+		d.err = errors.New("Choose a database to export.")
 		return
 	}
 	d.exec("USE " + c.ident(schema))

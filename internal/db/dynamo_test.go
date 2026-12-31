@@ -76,6 +76,26 @@ INSERT INTO "src" VALUE {'pk': 'a', 'n': 12345678901234567890123, 'nested': {'l'
 	}
 }
 
+func TestDynamoTellsSearchesFromChanges(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+		io.WriteString(w, "{}")
+	}))
+	defer server.Close()
+	d, err := openDynamo(t.Context(), Connection{Engine: Dynamo, Region: "eu-west-1", User: "test", Endpoint: server.URL}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, d.Session(), "-- none match\nselect * from t where pk = 'x'"); r.Rows == nil || len(r.Rows) != 0 {
+		t.Errorf("a search without matches: %+v", r)
+	}
+	for _, stmt := range []string{"INSERT INTO t VALUE {'pk': 'a'}", "UPDATE t SET n = 1 WHERE pk = 'a'", "DELETE FROM t WHERE pk = 'a'"} {
+		if r := run(t, d.Session(), stmt); r.Affected != -1 || r.Rows != nil {
+			t.Errorf("%s: %+v", stmt, r)
+		}
+	}
+}
+
 func TestCancelledDynamoTransfers(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-amz-json-1.0")

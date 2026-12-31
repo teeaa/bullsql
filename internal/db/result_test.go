@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func TestViewRow(t *testing.T) {
@@ -55,6 +56,32 @@ func TestNormalise(t *testing.T) {
 	for _, s := range []string{"NaN", "Infinity", "0x10", "1_000", ""} { // Go reads some of these, JSON does not
 		if got := number(s); got != s {
 			t.Errorf("%q became %#v", s, got)
+		}
+	}
+}
+
+func TestLargeFloatsHaveNoExponent(t *testing.T) {
+	for _, tc := range []struct {
+		in   any
+		want string
+	}{
+		{1234567.5, "1234567.5"},
+		{-1e8, "-100000000"},
+		{1e20, "100000000000000000000"},
+		{1e300, "1e+300"},
+		{0.1, "0.1"},
+		{1e-7, "1e-07"},
+		{0.0, "0"},
+		{normalise(float32(1234567.5), "FLOAT"), "1234567.5"},
+		{normalise(float32(math.Inf(1)), "FLOAT"), "+Inf"},
+		{mssqlValue(1234567.5, "REAL"), "1234567.5"},
+		{pgValue(pgtype.Float4OID, "1.2345675e+06"), "1234567.5"},
+		{pgValue(pgtype.Float4OID, "1e+08"), "100000000"},
+		{pgValue(pgtype.Float4OID, "-Infinity"), "-Infinity"},
+		{pgValue(pgtype.Float4OID, "NaN"), "NaN"},
+	} {
+		if got := cellText(tc.in); got != tc.want {
+			t.Errorf("%#v: got %s, want %s", tc.in, got, tc.want)
 		}
 	}
 }

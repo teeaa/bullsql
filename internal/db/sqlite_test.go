@@ -32,3 +32,14 @@ func TestSQLiteDatesReportAFailedSecondRead(t *testing.T) {
 		t.Errorf("the query ran %d times, not 3", calls)
 	}
 }
+
+func TestLargeFloatKeysCanBeEdited(t *testing.T) {
+	c := fresh(t, "sqlite", 1)[0]
+	s := c.Session()
+	defer s.Close()
+	// The shortest digits of this key, written as a whole number, are a different number.
+	runAll(t, c, "CREATE TABLE t (id REAL PRIMARY KEY, n INT); INSERT INTO t VALUES (1152921504606846976.0, 1)")
+	if row, err := s.UpdateRow(t.Context(), run(t, s, "SELECT * FROM t"), 0, []Change{{1, text("2")}}); err != nil || cellText(row[1]) != "2" {
+		t.Errorf("got %v, %v", row, err)
+	}
+}
