@@ -83,7 +83,7 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 
 | ID | For | Steps | Expected |
 |---|---|---|---|
-| A10 | All | Open the connection in the sidebar, down to columns | Tables with columns and types, keys marked, views with an eye, functions in their own folder. Redis groups keys as `user:*`. **MongoDB fails, see [E2E-01](#e2e-01-mongodb-shows-no-fields)** |
+| A10 | All | Open the connection in the sidebar, down to columns | Tables with columns and types, keys marked, views with an eye, functions in their own folder. Redis groups keys as `user:*`. |
 | A11 | PostgreSQL, MySQL, MariaDB, SQL Server, DuckDB, Redis | Right-click a function, **Call this …** | A new query with the right call and its parameters |
 | A12 | All with views or functions | **Show definition**, then run the text | It runs. Engines that can't replace need a `DROP` first; SQL Server and DuckDB say that it already exists |
 | A13 | SQL, MongoDB | Open `orders`, click the arrow of a column header three times | Sorted up, sorted down, back to the order of the table |
@@ -130,7 +130,7 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 | ID | For | Steps | Expected |
 |---|---|---|---|
 | A50 | SQL | Export all tables as SQL, then import into an empty database | The same rows, keys, defaults and sequences. Notes list what was left out, such as DuckDB macros |
-| A51 | SQL | Import the same file again | It fails with “Nothing was imported.” MySQL and MariaDB say how much was applied. **See [E2E-07](#e2e-07-the-0-statements-before-it-were-already-applied)** |
+| A51 | SQL | Import the same file again | It fails with “Nothing was imported.” MySQL and MariaDB say how much was applied. |
 | A52 | SQL | Export and import one table as CSV, with and without **Store empty fields as NULL** | The rows are the same. Empty fields become NULL or empty text as chosen |
 | A53 | SQL | Import a CSV with a bad row, and one with an unknown column | Refused, nothing kept |
 | A54 | MongoDB, DynamoDB | Export and import a collection or table as JSON | The same documents |
@@ -145,8 +145,8 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 | A61 | MongoDB | `deleteMany({})`, `updateMany({}, …)`, `drop()`, `dropDatabase()` | Same |
 | A62 | Redis | `FLUSHALL`, `FLUSHDB`, `SHUTDOWN` | Same |
 | A63 | DynamoDB | `DROP TABLE "e2e-edit"` | It asks. DynamoDB then answers that it does not support it |
-| A64 | All | Type the start of a table, of a column after an alias, and of a keyword | The right suggestions. Enter inserts them, quoted where needed (`"shop-orders"`). **MongoDB suggests no fields, see [E2E-01](#e2e-01-mongodb-shows-no-fields)** |
-| A65 | SQL, DynamoDB | **Format Query** and **Format Case** in the menu of the editor | Laid out over lines; keywords in capitals. MongoDB and Redis say “Only SQL can be formatted.” **DynamoDB: see [E2E-06](#e2e-06-format-case-leaves-where-small-in-dynamodb)** |
+| A64 | All | Type the start of a table, of a column after an alias, and of a keyword | The right suggestions. Enter inserts them, quoted where needed (`"shop-orders"`). |
+| A65 | SQL, DynamoDB | **Format Query** and **Format Case** in the menu of the editor | Laid out over lines; keywords in capitals. MongoDB and Redis say “Only SQL can be formatted.” **SQL Server, MySQL and MariaDB: see [E2E-11](#e2e-11-format-case-leaves-case-and-end-small-in-sql-server-and-mysql)** |
 
 ## B. The program
 
@@ -189,7 +189,7 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 | B43 | Row limit: each value and **No limit**; the limit of one tab | The result stops there. The tab's own limit applies only to that tab |
 | B44 | Rows per page: each value | An opened table loads that many |
 | B45 | Turn off **Warn before risky queries**, run a `DELETE` on a test table, turn it on | No question, then a question again |
-| B46 | Turn on **Notify when long queries finish**, run a query of 11 seconds with another app in front, then with BullSQL in front | A notification for the first, none for the second. **See [E2E-02](#e2e-02-notifications-wait-until-the-window-is-visible)** |
+| B46 | Turn on **Notify when long queries finish**, run a query of 11 seconds with another app in front, then with BullSQL in front | A notification for the first, none for the second. |
 
 ### Native parts
 
@@ -227,9 +227,13 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 
 ## Issues found
 
-Nothing here has been fixed. All were seen at least twice. None was introduced by the branch `fixes`: the lines at fault are older. The most important come first.
+Still open: [E2E-10](#e2e-10-large-numbers-inside-mongodb-documents-still-have-an-exponent), [E2E-11](#e2e-11-format-case-leaves-case-and-end-small-in-sql-server-and-mysql) and [E2E-12](#e2e-12-more-messages-start-with-a-small-letter). They are what is left of E2E-03, E2E-06 and E2E-08.
+
+All were seen at least twice. E2E-01 to E2E-09 were not introduced by the branch `fixes`: the lines at fault are older. The most important of them come first. Their texts describe the app before the fixes.
 
 ### E2E-01: MongoDB shows no fields
+
+**Fixed** in `75d80ee`. Checked in the app on 31 December 2026.
 
 The sidebar lists collections without fields, and the editor suggests no field names. The README promises both. Searching by column finds nothing in MongoDB for the same reason.
 
@@ -247,6 +251,8 @@ The sidebar lists collections without fields, and the editor suggests no field n
 
 ### E2E-02: Notifications wait until the window is visible
 
+**Fixed** in `98e1ca3`. Checked in the app on 31 December 2026.
+
 “Notify when long queries finish” does nothing while BullSQL is hidden or minimised, which is when it is needed most.
 
 1. Turn the setting on and run `select pg_sleep(14)`.
@@ -263,6 +269,8 @@ There is no screenshot, as there is nothing to see. The times are from the log o
 
 ### E2E-03: Large floating-point numbers are shown as 1.2345675e+06
 
+**Partly fixed** in `9d5d2fe`. Checked in the app on 31 December 2026. Plain columns are right on every database named here. Numbers inside MongoDB documents are not, see [E2E-10](#e2e-10-large-numbers-inside-mongodb-documents-still-have-an-exponent).
+
 From one million up, `1234567.5` shows as `1.2345675e+06` and `100000000` as `1e+08`. This hits ordinary amounts, for example in a `REAL` or `DECIMAL` column of SQLite. No digits are lost, and **Copy as JSON** is right.
 
 1. Run `select 1234567.5e0 as f, 100000000e0 as g` on MySQL.
@@ -277,6 +285,8 @@ From one million up, `1234567.5` shows as `1.2345675e+06` and `100000000` as `1e
 
 ### E2E-04: A search without matches says “0 rows affected”
 
+**Fixed** in `0e857d2`. Checked in the app on 31 December 2026.
+
 1. Run `db.users.find({country: "nowhere"})` on MongoDB, or a `SELECT` without matches on DynamoDB.
 
 **Expected:** “0 rows returned”, as on the SQL databases. “Affected” reads as if something was changed.
@@ -286,6 +296,8 @@ From one million up, `1234567.5` shows as `1.2345675e+06` and `100000000` as `1e
 ![0 rows affected below a find](docs/e2e-issues/E2E-04-empty-find.png)
 
 ### E2E-05: Changes in DynamoDB say “0 rows affected”
+
+**Fixed** in `0e857d2`. Checked in the app on 31 December 2026.
 
 1. Run `INSERT INTO "e2e-edit" VALUE {'pk': 'z', 'sk': 1}`. The same goes for `UPDATE` and `DELETE`.
 
@@ -298,6 +310,8 @@ From one million up, `1234567.5` shows as `1.2345675e+06` and `100000000` as `1e
 ![0 rows affected below an INSERT that worked](docs/e2e-issues/E2E-05-dynamodb-insert.png)
 
 ### E2E-06: Format Case leaves `where` small in DynamoDB
+
+**Partly fixed** in `216c93b`. Checked in the app on 31 December 2026. DynamoDB is right. SQL Server, MySQL and MariaDB have the same problem, see [E2E-11](#e2e-11-format-case-leaves-case-and-end-small-in-sql-server-and-mysql).
 
 1. Write `select email from "shop-users" where age > 3 and country = 'FI' or name is not null` in a DynamoDB query.
 2. Choose **Format Case** in the menu of the editor.
@@ -312,6 +326,8 @@ From one million up, `1234567.5` shows as `1.2345675e+06` and `100000000` as `1e
 
 ### E2E-07: “The 0 statements before it were already applied”
 
+**Fixed** in `c26984b`. Checked in the app on 31 December 2026.
+
 1. On MySQL or MariaDB, import a file whose first statement fails.
 
 **Expected:** “Nothing was imported.”
@@ -324,6 +340,8 @@ From one million up, `1234567.5` shows as `1.2345675e+06` and `100000000` as `1e
 
 ### E2E-08: Some messages start with a small letter
 
+**Partly fixed** in `c26984b`. Checked in the app on 31 December 2026. The three messages below are right. Others are not, see [E2E-12](#e2e-12-more-messages-start-with-a-small-letter).
+
 The project wants messages to be plain sentences. These are not:
 
 - “the table has no column named …” (`internal/db/transfer.go:178`): import a CSV with an unknown column
@@ -334,6 +352,8 @@ The project wants messages to be plain sentences. These are not:
 
 ### E2E-09: The box of an error message is too short in small dialogs
 
+**Fixed** in `6bce829`. Checked in the app on 31 December 2026.
+
 1. Do what [E2E-08](#e2e-08-some-messages-start-with-a-small-letter) describes for a CSV with an unknown column, on SQLite. The screenshot there shows it, and so does the one of E2E-07.
 
 **Expected:** the whole message of two lines.
@@ -341,6 +361,53 @@ The project wants messages to be plain sentences. These are not:
 **Actual:** the second line is cut off, and you have to scroll to read it.
 
 **Cause:** `readOnly` in `screen.go:594` counts 90 characters to a line. In a dialog 512 pixels wide, about 52 fit.
+
+### E2E-10: Large numbers inside MongoDB documents still have an exponent
+
+What is left of [E2E-03](#e2e-03-large-floating-point-numbers-are-shown-as-12345675e06). A number in a column of its own is right, but one in a list or a nested document is not.
+
+1. Run `db.e2e_pay.insertOne({amount: 1234567.5, items: [{name: 'house', price: 2500000.5}], totals: {net: 100000000.5, tax: 12.5}})` on MongoDB.
+2. Run `db.e2e_pay.find({})`.
+
+**Expected:** `2500000.5` and `100000000.5`, like `1234567.5` in the column `amount`.
+
+**Actual:** `2.5000005E+06` and `1.000000005E+08`. The row editor and **Copy as JSON** show the same. No digits are lost.
+
+**Cause:** `mongoCell` in `internal/db/mongo.go:559` leaves nested values to `bson.MarshalExtJSON`, which writes the numbers itself, so `floatText` never sees them.
+
+PostgreSQL also shows `{1.2345675e+06}` for a `real[]`. That is how the server writes it.
+
+![Numbers with an exponent in the columns items and totals, and one without in amount](docs/e2e-issues/E2E-10-mongodb-nested-numbers.png)
+
+### E2E-11: Format Case leaves `case` and `end` small in SQL Server and MySQL
+
+What is left of [E2E-06](#e2e-06-format-case-leaves-where-small-in-dynamodb).
+
+1. Write `select name, case when price > 100 then 'high' else 'low' end as level from products where stock > 0` in a SQL Server query.
+2. Choose **Format Case** in the menu of the editor.
+3. Do the same on MySQL or MariaDB.
+
+**Expected:** all keywords in capitals, as on PostgreSQL, SQLite, DuckDB and DynamoDB.
+
+**Actual:** on SQL Server, `case`, `when`, `else` and `end` stay small: `SELECT name, case when price > 100 THEN 'high' else 'low' end AS level …`. On MySQL and MariaDB only `end` does.
+
+**Cause:** the same as E2E-06. In `internal/db/keywords.go`, these words are in `mssqlWords` (line 126) and `mysqlWords` (line 88), which are only used for suggestions, and not in `mssqlReserved` and `mysqlReserved`.
+
+![case, when, else and end are still small](docs/e2e-issues/E2E-11-sqlserver-format-case.png)
+
+### E2E-12: More messages start with a small letter
+
+What is left of [E2E-08](#e2e-08-some-messages-start-with-a-small-letter). These were seen in the app, all on SQLite:
+
+- “the file is empty” (`internal/db/transfer.go:174`): import an empty CSV file
+- “the table needs a name” (`internal/db/ddl.go:37`): press **Review SQL** for a new table without a name
+- “every column needs a name” (`internal/db/ddl.go:45`): the same with a column without a name
+
+**Expected:** plain sentences, such as “The file is empty.”
+
+More messages in the code start this way, for example in `backend.go`, `internal/db/ddl.go`, `internal/db/dynamo.go` and `internal/store/store.go`. They were not tried in the app.
+
+![The message in the import dialog](docs/e2e-issues/E2E-12-lower-case-message.png)
 
 ## Not covered
 
@@ -362,5 +429,6 @@ The project wants messages to be plain sentences. These are not:
 | Partly done | A21: running a selection was checked on PostgreSQL only. A55: PostgreSQL only. |
 | Passed | Everything else in A and B |
 | `task test:db` | Passed on every engine |
+| Fixes checked | 31 December 2026, commit `6bce829`, branch `known_issues`: only E2E-01 to E2E-09 and what is close to them. Six are fixed. E2E-03, E2E-06 and E2E-08 are partly fixed |
 
 No test ended the app, and its log had no errors.
