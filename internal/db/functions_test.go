@@ -17,15 +17,18 @@ func TestDefinitions(t *testing.T) {
 	}{
 		"sqlite": {},
 		"duckdb": {
-			script: `CREATE MACRO twice(a, "b c") AS a * 2, (a INTEGER) AS a * 2; CREATE MACRO plain() AS 'it''s'; CREATE MACRO above(low) AS TABLE SELECT id FROM t WHERE id > low;`,
+			script: `CREATE MACRO twice(a, "b c") AS a * 2, (a INTEGER) AS a * 2; CREATE MACRO plain() AS 'it''s'; CREATE MACRO above(low) AS TABLE SELECT id FROM t WHERE id > low;
+				CREATE MACRO loud(x INTEGER) AS x + 1, (x VARCHAR) AS x || '!';`,
 			want: []want{
 				{"above", TableFunction, "low", `SELECT * FROM "main"."above"(/* low */);`},
+				{"loud", ScalarFunction, "x INTEGER", `SELECT "main"."loud"(/* x INTEGER */);`},
+				{"loud", ScalarFunction, "x VARCHAR", `SELECT "main"."loud"(/* x VARCHAR */);`},
 				{"plain", ScalarFunction, "", `SELECT "main"."plain"();`},
 				{"twice", ScalarFunction, "a INTEGER", `SELECT "main"."twice"(/* a INTEGER */);`},
 				{"twice", ScalarFunction, "a, b c", `SELECT "main"."twice"(/* a */, /* b c */);`},
 			},
 			check: map[string]string{"SELECT twice(4) AS x": `{ "x": 8 }`, "SELECT twice(5, 0) AS x": `{ "x": 10 }`, "SELECT plain() AS x": `{ "x": "it's" }`, "SELECT * FROM above(1)": `{ "id": 2 }`},
-			drop:  "DROP MACRO twice; DROP MACRO plain; DROP MACRO TABLE above;",
+			drop:  "DROP MACRO twice; DROP MACRO loud; DROP MACRO plain; DROP MACRO TABLE above;",
 		},
 		"postgres": {
 			script: `CREATE FUNCTION above(low int, OUT id int) RETURNS SETOF int LANGUAGE sql AS $$ SELECT id FROM t WHERE id > low; $$;
