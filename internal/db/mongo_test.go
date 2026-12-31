@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -222,6 +223,21 @@ func TestMongoSearchWithoutMatches(t *testing.T) {
 	var r Result
 	if err := r.documents(nil); err != nil || r.Rows == nil || len(r.Rows) != 0 {
 		t.Errorf("%v %+v", err, r)
+	}
+}
+
+func TestLargeFloatsInMongoDocumentsHaveNoExponent(t *testing.T) {
+	dec, err := bson.ParseDecimal128("1E+30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := mongoCell(bson.A{2500000.5, bson.D{{Key: "1E+08", Value: -100000000.5}}, 1e8, 1e300, 5.0, 1e-7, int64(100000000), `\" 1E+08`, dec, math.Inf(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[2500000.5,{"1E+08":-100000000.5},100000000.0,1e+300,5.0,1E-07,100000000,"\\\" 1E+08",{"$numberDecimal":"1E+30"},{"$numberDouble":"Infinity"}]`
+	if cellText(got) != want {
+		t.Errorf("got %s, want %s", cellText(got), want)
 	}
 }
 

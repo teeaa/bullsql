@@ -533,6 +533,9 @@ func mongoType(v any) string {
 	return "other"
 }
 
+// mongoExponent finds the large numbers in the JSON of the driver, which writes an exponent from 1E+06. It matches strings to skip them.
+var mongoExponent = regexp.MustCompile(`"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?E\+\d+`)
+
 // mongoCell keeps scalars as they are and turns nested values into JSON.
 func mongoCell(v any) (any, error) {
 	switch v := v.(type) {
@@ -560,7 +563,17 @@ func mongoCell(v any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(data[len(`{"v":`) : len(data)-1]), nil
+	return json.RawMessage(mongoExponent.ReplaceAllFunc(data[len(`{"v":`):len(data)-1], func(found []byte) []byte {
+		f, err := strconv.ParseFloat(string(found), 64)
+		if err != nil { // a string
+			return found
+		}
+		text := floatText(f, 64)
+		if !strings.ContainsAny(text, ".e") { // the driver marks whole floating-point numbers like this
+			text += ".0"
+		}
+		return []byte(text)
+	})), nil
 }
 
 func (m *mongoConn) Export(ctx context.Context, path string, req TransferRequest, progress func(int64)) ([]string, error) {
