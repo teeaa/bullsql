@@ -55,6 +55,14 @@ func column(def *TableDef, name string) *ColumnDef {
 	return &ColumnDef{}
 }
 
+func TestMySQLDefaultsThatLookLikeBits(t *testing.T) {
+	for _, tc := range [][3]string{{"b'1'", "bit(1)", "b'1'"}, {"b'1'", "varchar(9)", "'b''1'''"}, {"0x00ff", "varbinary(9)", "0x00ff"}, {"0x00ff", "varchar(9)", "'0x00ff'"}} {
+		if got := (&mysqlDialect{}).defaultSQL(tc[0], tc[1], ""); got != tc[2] {
+			t.Errorf("%s in %s became %s", tc[0], tc[1], got)
+		}
+	}
+}
+
 func TestDesigner(t *testing.T) {
 	eachEngine(t, func(t *testing.T, name string) {
 		c := fresh(t, name, 1)[0]

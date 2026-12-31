@@ -145,8 +145,8 @@ func mssqlValue(v any, dbType string) any {
 				return id.String()
 			}
 		}
-		if dbType == "SQL_VARIANT" && json.Valid(v) { // a decimal, which the driver gives as text
-			return json.Number(v)
+		if n, ok := number(string(v)).(json.Number); ok && dbType == "SQL_VARIANT" { // a decimal, which the driver gives as text
+			return n
 		}
 		return slices.Clone(v)
 	}
