@@ -146,7 +146,7 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 | A62 | Redis | `FLUSHALL`, `FLUSHDB`, `SHUTDOWN` | Same |
 | A63 | DynamoDB | `DROP TABLE "e2e-edit"` | It asks. DynamoDB then answers that it does not support it |
 | A64 | All | Type the start of a table, of a column after an alias, and of a keyword | The right suggestions. Enter inserts them, quoted where needed (`"shop-orders"`). |
-| A65 | SQL, DynamoDB | **Format Query** and **Format Case** in the menu of the editor | Laid out over lines; keywords in capitals. MongoDB and Redis say “Only SQL can be formatted.” **SQL Server, MySQL and MariaDB: see [E2E-11](#e2e-11-format-case-leaves-case-and-end-small-in-sql-server-and-mysql)** |
+| A65 | SQL, DynamoDB | **Format Query** and **Format Case** in the menu of the editor | Laid out over lines; keywords in capitals. MongoDB and Redis say “Only SQL can be formatted.” **PostgreSQL and MariaDB: see [E2E-16](#e2e-16-format-case-leaves-array-small-in-postgresql)** |
 
 ## B. The program
 
@@ -227,120 +227,13 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 
 ## Issues found
 
-Still open: [E2E-10](#e2e-10-large-numbers-inside-mongodb-documents-still-have-an-exponent), [E2E-11](#e2e-11-format-case-leaves-case-and-end-small-in-sql-server-and-mysql) and [E2E-12](#e2e-12-more-messages-start-with-a-small-letter). They are what is left of E2E-03, E2E-06 and E2E-08.
+These are minor and left as they are for now. Issues that are fixed are removed from this list, and the others keep their numbers, so some numbers are missing. The next new one is E2E-17.
 
-All were seen at least twice. E2E-01 to E2E-09 were not introduced by the branch `fixes`: the lines at fault are older. The most important of them come first. Their texts describe the app before the fixes.
-
-### E2E-01: MongoDB shows no fields
-
-**Fixed** in `75d80ee`. Checked in the app on 31 December 2026.
-
-The sidebar lists collections without fields, and the editor suggests no field names. The README promises both. Searching by column finds nothing in MongoDB for the same reason.
-
-1. Connect to MongoDB, database `shop`.
-2. Open `users` in the sidebar. It is empty.
-3. Type `db.users.find({em` in a query. `email` is not suggested.
-
-**Expected:** `_id`, `name`, `email` and so on, and `email` as a suggestion.
-
-**Cause:** `sample` in `internal/db/mongo.go:283` sends `maxTimeMS` itself. `loadSchema` runs with a deadline (`schemaTimeout`, `backend.go:355`), for which the driver adds `maxTimeMS` as well. The server refuses the command, and `sample` drops the error. From the server's log: `BSON field 'FindCommandRequest.maxTimeMS' is a duplicate field`.
-
-**Why no test finds it:** the tests call `Schema(t.Context())`, which has no deadline.
-
-![The collection users is open in the sidebar and has no fields, while a query returns six](docs/e2e-issues/E2E-01-mongodb-no-fields.png)
-
-### E2E-02: Notifications wait until the window is visible
-
-**Fixed** in `98e1ca3`. Checked in the app on 31 December 2026.
-
-“Notify when long queries finish” does nothing while BullSQL is hidden or minimised, which is when it is needed most.
-
-1. Turn the setting on and run `select pg_sleep(14)`.
-2. Press ⌘H, or minimise the window.
-3. Wait 20 seconds, then show the window again.
-
-**Expected:** a notification after 14 seconds.
-
-**Actual:** none until the window is shown, and then at once. Hidden: the query had been over for more than half a minute when it came. Minimised: the query ended at 15:54:29, nothing had been sent by 15:54:33, and it was sent at 15:54:35 when the window returned. With the window visible behind another app it comes on time.
-
-**Cause:** the end of a query goes through `post`, and FluidUI runs posted work only when it updates the window. `finished` (`querytab.go:507`), which sends the notification, therefore waits as well. Sending it from the goroutine that runs the query would avoid that. A window that is fully covered probably has the same problem, but that was not tested.
-
-There is no screenshot, as there is nothing to see. The times are from the log of macOS.
-
-### E2E-03: Large floating-point numbers are shown as 1.2345675e+06
-
-**Partly fixed** in `9d5d2fe`. Checked in the app on 31 December 2026. Plain columns are right on every database named here. Numbers inside MongoDB documents are not, see [E2E-10](#e2e-10-large-numbers-inside-mongodb-documents-still-have-an-exponent).
-
-From one million up, `1234567.5` shows as `1.2345675e+06` and `100000000` as `1e+08`. This hits ordinary amounts, for example in a `REAL` or `DECIMAL` column of SQLite. No digits are lost, and **Copy as JSON** is right.
-
-1. Run `select 1234567.5e0 as f, 100000000e0 as g` on MySQL.
-
-**Expected:** `1234567.5` and `100000000`, as in other clients.
-
-**Where:** MySQL, MariaDB, SQL Server, SQLite, DuckDB, MongoDB, and `real` on PostgreSQL. `double precision` on PostgreSQL is right. The row editor shows the same. From the code, CSV files get it too.
-
-**Cause:** `strconv.FormatFloat(v, 'g', -1, …)` in `internal/db/result.go:121` and `:146`, and `internal/db/sqlserver.go:124`. Go switches to an exponent from 1e+06 with `'g'`.
-
-![A result with 1.2345675e+06 and 1e+08](docs/e2e-issues/E2E-03-large-numbers.png)
-
-### E2E-04: A search without matches says “0 rows affected”
-
-**Fixed** in `0e857d2`. Checked in the app on 31 December 2026.
-
-1. Run `db.users.find({country: "nowhere"})` on MongoDB, or a `SELECT` without matches on DynamoDB.
-
-**Expected:** “0 rows returned”, as on the SQL databases. “Affected” reads as if something was changed.
-
-**Cause:** `summary` in `text.go:70` tells the two apart by whether there are columns. These databases have none without rows. A PostgreSQL table without columns also says “0 rows affected” when it has two rows.
-
-![0 rows affected below a find](docs/e2e-issues/E2E-04-empty-find.png)
-
-### E2E-05: Changes in DynamoDB say “0 rows affected”
-
-**Fixed** in `0e857d2`. Checked in the app on 31 December 2026.
-
-1. Run `INSERT INTO "e2e-edit" VALUE {'pk': 'z', 'sk': 1}`. The same goes for `UPDATE` and `DELETE`.
-
-**Expected:** something that does not say that nothing happened, such as “Done”. DynamoDB does not report a number.
-
-**Actual:** “0 rows affected”, although the item is there.
-
-**Cause:** `Run` in `internal/db/dynamo.go:126` never sets `Affected`. A negative value would show “Done”.
-
-![0 rows affected below an INSERT that worked](docs/e2e-issues/E2E-05-dynamodb-insert.png)
-
-### E2E-06: Format Case leaves `where` small in DynamoDB
-
-**Partly fixed** in `216c93b`. Checked in the app on 31 December 2026. DynamoDB is right. SQL Server, MySQL and MariaDB have the same problem, see [E2E-11](#e2e-11-format-case-leaves-case-and-end-small-in-sql-server-and-mysql).
-
-1. Write `select email from "shop-users" where age > 3 and country = 'FI' or name is not null` in a DynamoDB query.
-2. Choose **Format Case** in the menu of the editor.
-
-**Expected:** all keywords in capitals, as on the other databases.
-
-**Actual:** `SELECT email FROM "shop-users" where age > 3 and country = 'FI' or name IS NOT NULL`. `case`, `when`, `else` and `end` stay small, too.
-
-**Cause:** `FormatCase` capitalises only reserved words. `standardReserved` in `internal/db/keywords.go:168` does not have these: they are in `standardWords`, which is only used for suggestions.
-
-![where, and and or are still small](docs/e2e-issues/E2E-06-dynamodb-format-case.png)
-
-### E2E-07: “The 0 statements before it were already applied”
-
-**Fixed** in `c26984b`. Checked in the app on 31 December 2026.
-
-1. On MySQL or MariaDB, import a file whose first statement fails.
-
-**Expected:** “Nothing was imported.”
-
-**Actual:** “The 0 statements before it were already applied, because this database cannot undo them.” With one statement before it, it would say “The 1 statements”.
-
-**Cause:** `internal/db/transfer.go:124`.
-
-![The message in the import dialog](docs/e2e-issues/E2E-07-zero-statements.png)
+All were seen at least twice, except E2E-16, which was seen once.
 
 ### E2E-08: Some messages start with a small letter
 
-**Partly fixed** in `c26984b`. Checked in the app on 31 December 2026. The three messages below are right. Others are not, see [E2E-12](#e2e-12-more-messages-start-with-a-small-letter).
+**Partly fixed** in `c26984b`. Checked in the app on 31 December 2026. The three messages below are right. Others are not, see [E2E-12](#e2e-12-more-messages-start-with-a-small-letter) and [E2E-13](#e2e-13-messages-about-files-are-not-plain-sentences).
 
 The project wants messages to be plain sentences. These are not:
 
@@ -350,52 +243,9 @@ The project wants messages to be plain sentences. These are not:
 
 ![The message in the import dialog](docs/e2e-issues/E2E-08-lower-case-message.png)
 
-### E2E-09: The box of an error message is too short in small dialogs
-
-**Fixed** in `6bce829`. Checked in the app on 31 December 2026.
-
-1. Do what [E2E-08](#e2e-08-some-messages-start-with-a-small-letter) describes for a CSV with an unknown column, on SQLite. The screenshot there shows it, and so does the one of E2E-07.
-
-**Expected:** the whole message of two lines.
-
-**Actual:** the second line is cut off, and you have to scroll to read it.
-
-**Cause:** `readOnly` in `screen.go:594` counts 90 characters to a line. In a dialog 512 pixels wide, about 52 fit.
-
-### E2E-10: Large numbers inside MongoDB documents still have an exponent
-
-What is left of [E2E-03](#e2e-03-large-floating-point-numbers-are-shown-as-12345675e06). A number in a column of its own is right, but one in a list or a nested document is not.
-
-1. Run `db.e2e_pay.insertOne({amount: 1234567.5, items: [{name: 'house', price: 2500000.5}], totals: {net: 100000000.5, tax: 12.5}})` on MongoDB.
-2. Run `db.e2e_pay.find({})`.
-
-**Expected:** `2500000.5` and `100000000.5`, like `1234567.5` in the column `amount`.
-
-**Actual:** `2.5000005E+06` and `1.000000005E+08`. The row editor and **Copy as JSON** show the same. No digits are lost.
-
-**Cause:** `mongoCell` in `internal/db/mongo.go:559` leaves nested values to `bson.MarshalExtJSON`, which writes the numbers itself, so `floatText` never sees them.
-
-PostgreSQL also shows `{1.2345675e+06}` for a `real[]`. That is how the server writes it.
-
-![Numbers with an exponent in the columns items and totals, and one without in amount](docs/e2e-issues/E2E-10-mongodb-nested-numbers.png)
-
-### E2E-11: Format Case leaves `case` and `end` small in SQL Server and MySQL
-
-What is left of [E2E-06](#e2e-06-format-case-leaves-where-small-in-dynamodb).
-
-1. Write `select name, case when price > 100 then 'high' else 'low' end as level from products where stock > 0` in a SQL Server query.
-2. Choose **Format Case** in the menu of the editor.
-3. Do the same on MySQL or MariaDB.
-
-**Expected:** all keywords in capitals, as on PostgreSQL, SQLite, DuckDB and DynamoDB.
-
-**Actual:** on SQL Server, `case`, `when`, `else` and `end` stay small: `SELECT name, case when price > 100 THEN 'high' else 'low' end AS level …`. On MySQL and MariaDB only `end` does.
-
-**Cause:** the same as E2E-06. In `internal/db/keywords.go`, these words are in `mssqlWords` (line 126) and `mysqlWords` (line 88), which are only used for suggestions, and not in `mssqlReserved` and `mysqlReserved`.
-
-![case, when, else and end are still small](docs/e2e-issues/E2E-11-sqlserver-format-case.png)
-
 ### E2E-12: More messages start with a small letter
+
+**Partly fixed** in `beda306`. Checked in the app on 31 December 2026. The three messages below are right, and so are those of the table designer and the MongoDB values. Messages about files are not, see [E2E-13](#e2e-13-messages-about-files-are-not-plain-sentences).
 
 What is left of [E2E-08](#e2e-08-some-messages-start-with-a-small-letter). These were seen in the app, all on SQLite:
 
@@ -408,6 +258,63 @@ What is left of [E2E-08](#e2e-08-some-messages-start-with-a-small-letter). These
 More messages in the code start this way, for example in `backend.go`, `internal/db/ddl.go`, `internal/db/dynamo.go` and `internal/store/store.go`. They were not tried in the app.
 
 ![The message in the import dialog](docs/e2e-issues/E2E-12-lower-case-message.png)
+
+### E2E-13: Messages about files are not plain sentences
+
+What is left of [E2E-12](#e2e-12-more-messages-start-with-a-small-letter).
+
+- “stat /tmp/missing.sqlite: no such file or directory” (`internal/db/sqlite.go:36`): press **Test connection** for a SQLite file that does not exist
+- “/tmp is a folder”, without a full stop (`internal/db/sqlite.go:38`): the same with a folder, on SQLite and DuckDB
+- “open /tmp/missing.sql: no such file or directory” (`internal/db/transfer.go:67`): type the path of a file that does not exist in the import dialog
+
+**Expected:** plain sentences that say what to do, such as “The file /tmp/missing.sqlite does not exist. Check the path.”
+
+**Cause:** the errors of `os.Stat` and `os.Open` are shown as they are. From the code, imports on MongoDB (`internal/db/mongo.go:611`) and DynamoDB (`internal/db/dynamo.go:309`) do the same.
+
+![stat and a path in the connection dialog](docs/e2e-issues/E2E-13-missing-file.png)
+
+### E2E-14: “The first 0 documents were imported”
+
+Imports on MongoDB and DynamoDB. MySQL and MariaDB had the same problem, which `appliedBefore` in `internal/db/transfer.go` solved.
+
+1. Import a file whose first line is not JSON into a collection on MongoDB, or into a table on DynamoDB.
+
+**Expected:** “Nothing was imported.”
+
+**Actual:** “The first 0 documents were imported.” On DynamoDB “The first 0 items were imported.”, also for a first line without `Item`.
+
+**Cause:** `internal/db/mongo.go:636` and `internal/db/dynamo.go:326` and `:329` put the number in without looking at it. From the code, `mongo.go:633` and `:654` and `dynamo.go:333` and `:344` do so as well, and one document or item would read “1 documents” or “1 items”.
+
+![The message in the import dialog](docs/e2e-issues/E2E-14-zero-documents.png)
+
+### E2E-15: The message about an index has a gap where its name should be
+
+1. Choose **New table** on SQLite and give the table a name.
+2. Press **Add index**. Leave the name empty, as the field says “Named automatically”, and choose no columns.
+3. Press **Review SQL**.
+
+**Expected:** a sentence that also works without a name, such as “The index needs at least one column.”
+
+**Actual:** “Index  needs at least one column.”, with two spaces.
+
+**Cause:** `internal/db/ddl.go:72` always adds the name.
+
+A CSV whose only row has a bad value reads oddly as well: “Rows 1 to 1: …” (`internal/db/transfer.go:227`).
+
+![Index, two spaces, needs at least one column](docs/e2e-issues/E2E-15-index-without-name.png)
+
+### E2E-16: Format Case leaves `array` small in PostgreSQL
+
+1. Write `select array[1, 2] as list, name from products where id = any(array[1, 2])` in a PostgreSQL query.
+2. Choose **Format Case** in the menu of the editor.
+
+**Expected:** `ARRAY` in capitals, as PostgreSQL reserves the word.
+
+**Actual:** `SELECT array[1, 2] AS list, name FROM products WHERE id = ANY(array[1, 2])`. On MariaDB, `current_role` stays small next to `CURRENT_USER`.
+
+**Cause:** `ARRAY` is in `postgresWords` and `CURRENT_ROLE` in `mysqlWords` in `internal/db/keywords.go`, which are only used for suggestions. The servers refuse both as the name of a column, and also `system_user` on PostgreSQL and `current_path` on MariaDB. Apart from names of types, no other word of these lists is reserved on PostgreSQL, MySQL or MariaDB. SQL Server also refuses `double`, `file`, `national` and `varying`.
+
+![array is still small](docs/e2e-issues/E2E-16-postgres-format-case.png)
 
 ## Not covered
 
@@ -430,5 +337,6 @@ More messages in the code start this way, for example in `backend.go`, `internal
 | Passed | Everything else in A and B |
 | `task test:db` | Passed on every engine |
 | Fixes checked | 31 December 2026, commit `6bce829`, branch `known_issues`: only E2E-01 to E2E-09 and what is close to them. Six are fixed. E2E-03, E2E-06 and E2E-08 are partly fixed |
+| Fixes checked again | 31 December 2026, commit `beda306`, branch `known_issues`: only E2E-10 to E2E-12, and the steps of E2E-03, E2E-06 and E2E-08. All are fixed but E2E-08 and E2E-12, which are partly fixed. E2E-13 to E2E-16 are new |
 
 No test ended the app, and its log had no errors.
