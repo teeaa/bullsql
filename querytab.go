@@ -514,8 +514,8 @@ func (q *queryTab) finished(c db.Connection, statements []db.Statement, target *
 		q.loadSchema(c.ID)
 	}
 	if !q.cancelled.Load() && time.Since(started) >= longRun && len(target.messages) > 0 {
-		last := target.messages[len(target.messages)-1].text
-		q.work(func() error { return q.b.NotifyFinished(q.tab.Title+" finished", last) }, nil)
+		title, last := q.tab.Title+" finished", target.messages[len(target.messages)-1].text
+		q.work(func() error { return q.b.NotifyFinished(title, last) }, nil)
 	}
 }
 

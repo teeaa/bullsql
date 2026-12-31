@@ -80,6 +80,13 @@ func (t *tabStrip) addButton(suffix string) fluidui.Element {
 
 // set replaces the tabs, and scrolls to the selected one if that is another one than before.
 func (t *tabStrip) set(selected string, tabs []stripTab) {
+	if t.renaming != "" && !slices.EqualFunc(t.tabs, tabs, func(a, b stripTab) bool { return a.key == b.key }) {
+		// A tab opened or closed, perhaps this one, as shortcuts also work now. Leaving the input saves the name.
+		if t.ui.Focused() == "rename-"+t.tab {
+			t.ui.Blur()
+		}
+		t.renaming = ""
+	}
 	t.selected, t.edge, t.tabs = t.tab+"-"+selected, "close-"+t.tab+"-"+selected, tabs
 	t.draw()
 }

@@ -320,6 +320,9 @@ func (a *app) tab(t store.Tab) stripTab {
 		tip = append(tip, "Double-click to rename")
 		rename = func(title string) {
 			a.updateTab(t.ID, func(t *store.Tab) { t.Title = title })
+			if q, ok := a.pages[t.ID].(*queryTab); ok { // it has a copy
+				q.tab.Title = title
+			}
 			a.refresh()
 		}
 	}

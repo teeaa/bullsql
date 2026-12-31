@@ -257,6 +257,64 @@ func TestBothTabRowsRenameAndClose(t *testing.T) {
 	}
 }
 
+func TestTabsChangeWhileOneIsRenamed(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	for range 3 {
+		openedQuery(t, a, c, "")
+	}
+	tab := func(i int) string { return "tab-" + a.tabs.Tabs[i].ID }
+	is := func(want string) {
+		t.Helper()
+		settle(t, a)
+		settle(t, a)
+		var drawn []string
+		for _, tab := range a.tabs.Tabs {
+			if w, ok := a.ui.Lookup("tab-" + tab.ID); ok {
+				drawn = append(drawn, w.Text)
+			}
+		}
+		if _, typing := a.ui.Lookup("rename-tab"); typing || strings.Join(drawn, ",") != want || titles(a) != want {
+			t.Fatalf("got %s, showing %v, want %s", titles(a), drawn, want)
+		}
+	}
+	press(t, a, tab(2), fluidui.KeyF2)
+	a.closeTab(a.tabs.Tabs[2].ID)
+	is("Query 1,Query 2")
+
+	press(t, a, tab(0), fluidui.KeyF2)
+	a.ui.TextInput("Mine")
+	a.closeTab(a.tabs.Tabs[1].ID)
+	is("Mine")
+
+	press(t, a, tab(0), fluidui.KeyF2)
+	a.newQuery()
+	is("Mine,Query 1")
+
+	a.must(a.ui.Focus(tab(1)))
+	a.ui.KeyDown(fluidui.KeyF2, false) // the input is not there yet
+	a.closeTab(a.tabs.Tabs[1].ID)
+	is("Mine")
+	press(t, a, tab(0), fluidui.KeyF2)
+	a.ui.KeyDown(fluidui.KeyEscape, false)
+	is("Mine")
+}
+
+func TestARenamedQueryNamesItsResults(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "SELECT 1")
+	press(t, a, "tab-"+q.tab.ID, fluidui.KeyF2)
+	a.ui.TextInput("Mine")
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	settle(t, a)
+	q.run(false)
+	wait(t, a, "the result", func() bool { return q.shown().grid != nil })
+	if got := q.shown().grid.title; got != "Mine Result 1" {
+		t.Errorf("the result is named %q", got)
+	}
+}
+
 func TestDeleteKeepsTheOnlyResult(t *testing.T) {
 	b, c := newTestBackend(t)
 	a := openApp(t, b)
