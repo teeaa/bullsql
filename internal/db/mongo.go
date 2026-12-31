@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -196,12 +197,84 @@ func (m *mongoConn) Definition(ctx context.Context, _, schema, name, _ string) (
 	if err := bson.Unmarshal(found[0].Options, &options); err != nil {
 		return "", err
 	}
-	command, err := bson.MarshalExtJSONIndent(append(bson.D{{Key: "create", Value: name}}, options...), false, false, "", "  ")
+	command, err := mongoText(append(bson.D{{Key: "create", Value: name}}, options...), "\n")
 	if err != nil {
 		return "", err
 	}
 	quoted, err := marshal(schema)
-	return "db.getSiblingDB(" + string(quoted) + ").runCommand(" + string(command) + ");", err
+	return "db.getSiblingDB(" + string(quoted) + ").runCommand(" + command + ");", err
+}
+
+// mongoText writes a value as mongoParse and mongosh read it. Each line after the first starts with indent.
+func mongoText(v any, indent string) (string, error) {
+	call := func(name string, args ...any) (string, error) {
+		data, err := marshal(args)
+		return name + "(" + strings.Trim(string(data), "[]") + ")", err
+	}
+	parts, ends := []string{}, "[]"
+	switch v := v.(type) {
+	case bson.D:
+		ends = "{}"
+		for _, e := range v {
+			key, err := marshal(e.Key)
+			if err != nil {
+				return "", err
+			}
+			text, err := mongoText(e.Value, indent+"  ")
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, string(key)+": "+text)
+		}
+	case bson.A:
+		for _, item := range v {
+			text, err := mongoText(item, indent+"  ")
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, text)
+		}
+	case int64:
+		return call("NumberLong", strconv.FormatInt(v, 10))
+	case float64:
+		switch {
+		case math.IsNaN(v):
+			return "NaN", nil
+		case math.IsInf(v, 0):
+			return strings.TrimPrefix(fmt.Sprintf("%+f", v), "+") + "inity", nil
+		}
+		text := strconv.FormatFloat(v, 'g', -1, 64)
+		if !strings.ContainsAny(text, ".e") { // or it would come back as a whole number
+			text += ".0"
+		}
+		return text, nil
+	case bson.Decimal128:
+		return call("NumberDecimal", v.String())
+	case bson.ObjectID:
+		return call("ObjectId", v.Hex())
+	case bson.DateTime:
+		return call("ISODate", v.Time().UTC().Format("2006-01-02T15:04:05.999Z07:00"))
+	case bson.Regex:
+		return call("RegExp", v.Pattern, v.Options)
+	case bson.Binary:
+		return call("BinData", v.Subtype, v.Data)
+	case bson.Timestamp:
+		return call("Timestamp", v.T, v.I)
+	case bson.MinKey:
+		return "MinKey()", nil
+	case bson.MaxKey:
+		return "MaxKey()", nil
+	default: // the rest is as in JSON
+		data, err := bson.MarshalExtJSON(bson.D{{Key: "v", Value: v}}, false, false)
+		if err != nil {
+			return "", err
+		}
+		return string(data[len(`{"v":`) : len(data)-1]), nil
+	}
+	if len(parts) == 0 {
+		return ends, nil
+	}
+	return ends[:1] + indent + "  " + strings.Join(parts, ","+indent+"  ") + indent + ends[1:], nil
 }
 
 // sample guesses the fields of a collection from its first documents, because nothing declares them.
@@ -249,6 +322,13 @@ func (m *mongoConn) Browse(ctx context.Context, req BrowseRequest) (*Result, err
 	return m.Run(ctx, stmt, req.Limit)
 }
 
+// closeCursor also works after ctx was cancelled, but does not wait for a server that no longer answers.
+func closeCursor(ctx context.Context, cursor *mongo.Cursor) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_ = cursor.Close(ctx) // the server drops it by itself after a while
+}
+
 func (m *mongoConn) Run(ctx context.Context, stmt string, limit int) (*Result, error) {
 	started := time.Now()
 	plan, err := mongoParse(stmt, m.home())
@@ -265,7 +345,7 @@ func (m *mongoConn) Run(ctx context.Context, stmt string, limit int) (*Result, e
 		if err != nil {
 			return nil, mongoError(ctx, err)
 		}
-		defer cursor.Close(context.WithoutCancel(ctx))
+		defer closeCursor(ctx, cursor)
 		var docs []bson.D
 		for cursor.Next(ctx) {
 			if limit > 0 && len(docs) == limit {
@@ -489,7 +569,7 @@ func (m *mongoConn) Export(ctx context.Context, path string, req TransferRequest
 		if err != nil {
 			return err
 		}
-		defer cursor.Close(context.WithoutCancel(ctx))
+		defer closeCursor(ctx, cursor)
 		for n := int64(1); cursor.Next(ctx); n++ {
 			line, err := bson.MarshalExtJSON(cursor.Current, true, false)
 			if err != nil {

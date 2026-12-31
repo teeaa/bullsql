@@ -245,8 +245,9 @@ func (p *mongoPlan) onCollection(name string, c mongoCall) error {
 		} else if err == nil && c.name != "replaceOne" && !operators && !isPipeline {
 			err = fmt.Errorf("%s needs operators that say what to change, such as {$set: {name: value}}.", c.name)
 		}
-		p.command, p.reply = bson.D{{Key: "update", Value: name}, {Key: "updates", Value: bson.A{
-			append(bson.D{{Key: "q", Value: filter}, {Key: "u", Value: change}, {Key: "multi", Value: c.name == "updateMany"}}, options...)}}}, mongoWrite
+		own, options := mongoOptions(options, "upsert", "collation", "arrayFilters", "hint", "sort")
+		p.command, p.reply = append(bson.D{{Key: "update", Value: name}, {Key: "updates", Value: bson.A{
+			append(bson.D{{Key: "q", Value: filter}, {Key: "u", Value: change}, {Key: "multi", Value: c.name == "updateMany"}}, own...)}}}, options...), mongoWrite
 	case "deleteOne", "deleteMany":
 		most = 2
 		var filter, options bson.D
@@ -257,8 +258,9 @@ func (p *mongoPlan) onCollection(name string, c mongoCall) error {
 		if c.name == "deleteOne" {
 			limit = 1
 		}
-		p.command, p.reply = bson.D{{Key: "delete", Value: name}, {Key: "deletes", Value: bson.A{
-			append(bson.D{{Key: "q", Value: filter}, {Key: "limit", Value: limit}}, options...)}}}, mongoWrite
+		own, options := mongoOptions(options, "collation", "hint")
+		p.command, p.reply = append(bson.D{{Key: "delete", Value: name}, {Key: "deletes", Value: bson.A{
+			append(bson.D{{Key: "q", Value: filter}, {Key: "limit", Value: limit}}, own...)}}}, options...), mongoWrite
 	case "createIndex":
 		most = 2
 		var keys, options bson.D
@@ -290,6 +292,19 @@ func (p *mongoPlan) onCollection(name string, c mongoCall) error {
 		return err
 	}
 	return c.atMost(most)
+}
+
+// mongoOptions takes out the options with these names, which belong to one update or delete. The others are for the
+// whole command, where the server refuses those it does not know.
+func mongoOptions(options bson.D, names ...string) (own, others bson.D) {
+	for _, e := range options {
+		if slices.Contains(names, e.Key) {
+			own = append(own, e)
+		} else {
+			others = append(others, e)
+		}
+	}
+	return own, others
 }
 
 // aggregate takes a collection, or 1 for the whole database.
@@ -640,7 +655,7 @@ func mongoUnescape(s string) string {
 		switch {
 		case e[1] == 'x' && len(e) > 2:
 			return string(code(e[2:]))
-		case e[1] == 'u' && len(e) == 12:
+		case e[1] == 'u' && len(e) == 12 && e[2] != '{':
 			return string(utf16.DecodeRune(code(e[2:6]), code(e[8:])))
 		case e[1] == 'u' && len(e) > 2:
 			return string(code(strings.Trim(e[2:], "{}")))
@@ -695,7 +710,6 @@ func mongoConstruct(name string, args bson.A) (any, error) {
 			return nil, errors.New("this needs text or a number")
 		}
 	}
-	second, _ := append(args, nil, nil)[1].(string)
 	switch len(args) {
 	case 0:
 		switch name {
@@ -725,6 +739,10 @@ func mongoConstruct(name string, args bson.A) (any, error) {
 			return mongoPattern(text, "")
 		}
 	case 2:
+		second, isText := args[1].(string)
+		if !isText && (name == "RegExp" || name == "BinData") {
+			return nil, errors.New("the second value has to be text")
+		}
 		switch name {
 		case "RegExp":
 			return mongoPattern(text, second)
