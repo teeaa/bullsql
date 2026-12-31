@@ -1423,6 +1423,45 @@ func TestClickingASuggestion(t *testing.T) {
 	}
 }
 
+func TestMovingTheCursorClosesTheSuggestions(t *testing.T) {
+	b, c := newTestBackend(t)
+	a := openApp(t, b)
+	e := openedQuery(t, a, c, "x\n").editor
+	if err := a.ui.Focus(e.id); err != nil {
+		t.Fatal(err)
+	}
+	suggest := func() {
+		t.Helper()
+		e.put(2, len([]rune(e.text)), "", 2, 2)
+		a.ui.TextInput("sel")
+		wait(t, a, "the suggestions", func() bool { return len(e.found) > 0 })
+	}
+	for name, move := range map[string]func(){
+		"a click": func() {
+			at, _ := a.ui.Bounds(e.id)
+			a.ui.PointerDown(at.X+60, at.Y+12)
+			a.ui.PointerUp(at.X+60, at.Y+12)
+		},
+		"page up":   func() { a.ui.KeyDown(fluidui.KeyPageUp, false) },
+		"a command": func() { a.ui.KeyDownWithModifiers(fluidui.KeyLeft, fluidui.Modifiers{Meta: true}) },
+	} {
+		suggest()
+		move()
+		settle(t, a)
+		if _, open := a.ui.Lookup(e.id + "-found"); open || e.found != nil {
+			t.Errorf("%s leaves the suggestions open", name)
+		}
+	}
+	// Select All in the menu of the system says nothing to the editor.
+	suggest()
+	a.must(a.ui.SetSelection(e.id, 0, len([]rune(e.text))))
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	settle(t, a)
+	if e.text != "x\nsel" || e.found != nil {
+		t.Errorf("a suggestion for another place changed the text to %q", e.text)
+	}
+}
+
 func TestTryingAgainShowsThatTheTableLoads(t *testing.T) {
 	b, c := newTestBackend(t)
 	a := openApp(t, b)
