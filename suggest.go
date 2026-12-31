@@ -87,7 +87,7 @@ func (n names) mentioned(statement string) []usedTable {
 			if m == nil {
 				continue
 			}
-			if table, ok := find(schemas, m[1], m[2]); ok {
+			if table, ok := find(schemas, bareName(m[1]), bareName(m[2])); ok {
 				out = append(out, usedTable{bareName(cmp.Or(m[3], m[2])), table})
 			}
 		}
@@ -97,11 +97,11 @@ func (n names) mentioned(statement string) []usedTable {
 
 func find(schemas []db.Schema, schema, table string) (db.Table, bool) {
 	for _, s := range schemas {
-		if schema != "" && !strings.EqualFold(s.Name, bareName(schema)) {
+		if schema != "" && !strings.EqualFold(s.Name, schema) {
 			continue
 		}
 		for _, t := range s.Tables {
-			if strings.EqualFold(t.Name, bareName(table)) {
+			if strings.EqualFold(t.Name, table) {
 				return t, true
 			}
 		}
