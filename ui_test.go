@@ -395,6 +395,26 @@ func TestShowingAWholeValue(t *testing.T) {
 	}
 }
 
+// PostgreSQL allows tables without columns, and they can have rows.
+func TestTheKeyboardInARowWithoutColumns(t *testing.T) {
+	b, c := newTestBackend(t)
+	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	a := openApp(t, b)
+	a.openTable(c.ID, "main", "t")
+	settle(t, a)
+	page := a.pages[a.tabs.Active].(*tableTab)
+	wait(t, a, "the rows", func() bool { return page.grid != nil })
+	g := page.grid
+	g.result, g.widths, g.texts = (&db.Result{Rows: [][]any{{}}}).View("none"), nil, nil
+
+	for _, key := range []fluidui.Key{fluidui.KeyDown, fluidui.KeyRight, fluidui.KeyContextMenu, fluidui.KeyLeft} {
+		press(t, a, g.id, key)
+	}
+	if g.column != 0 || !g.rows.set[0] {
+		t.Errorf("the keyboard is on column %d, and the chosen rows are %v", g.column, g.rows.set)
+	}
+}
+
 func TestTheDesignerRunsTheSQLItShowed(t *testing.T) {
 	b, c := newTestBackend(t)
 	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")

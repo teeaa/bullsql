@@ -546,7 +546,7 @@ func (g *grid) key(key fluidui.Key, mods fluidui.Modifiers) bool {
 		if key == fluidui.KeyLeft {
 			g.column = max(0, g.column-1)
 		} else {
-			g.column = min(len(g.widths)-1, g.column+1)
+			g.column = max(0, min(len(g.widths)-1, g.column+1)) // a table can have no columns
 		}
 		g.reveal(g.rows.head, g.column)
 		g.announce()
