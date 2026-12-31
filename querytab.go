@@ -23,8 +23,6 @@ import (
 	"bullsql/internal/store"
 )
 
-const longRun = 10 * time.Second // the settings dialog mentions it
-
 type message struct {
 	statement string // shown when there are several messages
 	text      string
@@ -476,12 +474,17 @@ func (q *queryTab) execute(c db.Connection, statements []db.Statement) {
 			}
 			q.post(func() { q.took(target, s.Text, result, extra) })
 		}
-		if !q.gone.Load() && !q.cancelled.Load() && time.Since(started) >= longRun {
+		if !q.gone.Load() && !q.cancelled.Load() && ranLong(time.Since(started), q.b.Settings()) {
 			// Not in finished: posted work waits while the window is hidden or minimised.
 			q.work(func() error { return q.b.NotifyFinished(title, last) }, nil)
 		}
 		q.post(func() { q.finished(c, statements) })
 	}()
+}
+
+// ranLong says whether a query took long enough to notify about.
+func ranLong(took time.Duration, s store.Settings) bool {
+	return took.Seconds() >= float64(s.NotifyAfter)
 }
 
 func (q *queryTab) tell(p *pane, m message) {

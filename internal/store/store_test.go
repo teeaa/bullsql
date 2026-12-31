@@ -74,11 +74,12 @@ func TestSettings(t *testing.T) {
 	}
 	s := open(t, dir)
 	want := s.Settings()
-	if want.Theme != "dark" || !want.ConfirmRisky || want.FontSize != 13 || want.RowLimit != 1000 || want.PageSize != 1000 {
+	if want.Theme != "dark" || !want.ConfirmRisky || want.FontSize != 13 || want.RowLimit != 1000 || want.PageSize != 1000 || want.NotifyAfter != 10 {
 		t.Errorf("missing fields must keep their default: %+v", want)
 	}
 	want.ConfirmRisky = false
 	want.RowLimit, want.PageSize = 0, 0 // someone who chose no limit keeps none
+	want.NotifyAfter = 45
 	if err := s.SaveSettings(want); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +88,10 @@ func TestSettings(t *testing.T) {
 	}
 	if s.SaveSettings(Settings{}) == nil {
 		t.Error("a text size of 0 would hide the editor")
+	}
+	want.NotifyAfter = 0
+	if s.SaveSettings(want) == nil {
+		t.Error("after 0 seconds every query would notify")
 	}
 }
 
