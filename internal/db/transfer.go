@@ -121,7 +121,7 @@ func (s *sqlSession) importSQL(ctx context.Context, r io.Reader, req TransferReq
 		if _, err := s.exec(ctx, stmt.Text); err != nil {
 			outcome := "Nothing was imported."
 			if !atomic {
-				outcome = fmt.Sprintf("The %d statements before it were already applied, because this database cannot undo them.", n-1)
+				outcome = appliedBefore(n - 1)
 			}
 			return fmt.Errorf("Statement %d failed: %w\n\n%s\n\n%s", n, err, shorten(stmt.Text), outcome)
 		}
@@ -134,6 +134,17 @@ func (s *sqlSession) importSQL(ctx context.Context, r io.Reader, req TransferReq
 		_, err = s.exec(ctx, "COMMIT")
 	}
 	return err
+}
+
+// appliedBefore says what stays after a failed import that cannot be undone.
+func appliedBefore(n int64) string {
+	switch n {
+	case 0:
+		return "Nothing was imported."
+	case 1:
+		return "The statement before it was already applied, because this database cannot undo it."
+	}
+	return fmt.Sprintf("The %d statements before it were already applied, because this database cannot undo them.", n)
 }
 
 func shorten(s string) string {
@@ -175,7 +186,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 			at = find(func(s string) bool { return strings.EqualFold(s, strings.TrimSpace(name)) })
 		}
 		if at < 0 {
-			return fmt.Errorf("the table has no column named %q. The first line of the file must hold column names.", name)
+			return fmt.Errorf("The table has no column named %q. The first line of the file must hold column names.", name)
 		}
 		header[i], cols[i] = def.Columns[at].Name, def.Columns[at]
 		binary[i] = c.dialect.isBinary(def.Columns[at].Type) || def.Columns[at].Type == "" // SQLite allows columns without a type
@@ -213,7 +224,7 @@ func (s *sqlSession) importCSV(ctx context.Context, f io.Reader, req TransferReq
 		}
 		q.WriteString(")")
 		if _, err := s.conn.ExecContext(ctx, q.String(), args...); err != nil {
-			return fmt.Errorf("rows %d to %d: %w\nNothing was imported.", n-int64(rows)+1, n, mssqlError(pgError(err, "", 0)))
+			return fmt.Errorf("Rows %d to %d: %w\nNothing was imported.", n-int64(rows)+1, n, mssqlError(pgError(err, "", 0)))
 		}
 		args = args[:0]
 		progress(n)

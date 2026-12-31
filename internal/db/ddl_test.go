@@ -268,6 +268,24 @@ DELETE FROM p WHERE id = 3;`)
 	}
 }
 
+func TestSQLiteRefusesForeignKeysThatRowsBreak(t *testing.T) {
+	c := fresh(t, "sqlite", 1)[0]
+	runAll(t, c, "CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE kid (pid INTEGER); INSERT INTO kid VALUES (7)")
+	def, err := c.TableDef(t.Context(), "main", "kid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.ForeignKeys = []ForeignKey{{Columns: []string{"pid"}, RefTable: "p", RefColumns: []string{"id"}}}
+	plan, err := c.Plan(t.Context(), *def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "The change would leave rows whose foreign key points to nothing.\nNothing was changed."
+	if err := c.Apply(t.Context(), plan); err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+}
+
 // A rebuild that replaces every column has nothing to copy, but must not lose the rows.
 func TestRebuildReplacesEveryColumn(t *testing.T) {
 	for _, engine := range []string{"sqlite", "duckdb"} {

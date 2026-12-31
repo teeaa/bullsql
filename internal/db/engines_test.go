@@ -577,6 +577,10 @@ func TestImportFailures(t *testing.T) {
 			t.Errorf("rolled back: %v", rolledBack)
 		}
 
+		if err := imp("INSERT INTO missing VALUES (1);", TransferRequest{Format: "sql"}); err == nil || !strings.HasSuffix(err.Error(), "\n\nNothing was imported.") {
+			t.Errorf("the first statement failed: got %v", err)
+		}
+
 		run(t, s, "CREATE TABLE people (id INT PRIMARY KEY, name VARCHAR(20), born DATE, note VARCHAR(20))")
 		req := TransferRequest{Format: "csv", Schema: schemaName(c), Tables: []string{"people"}, EmptyAsNull: true}
 		if err := imp("\uFEFFID,name,born\n1,\"Ann, \"\"A\"\"\",2001-02-03\n2,,\n", req); err != nil {
@@ -586,10 +590,10 @@ func TestImportFailures(t *testing.T) {
 		if got := rowsJSON(t, run(t, s, "SELECT id, name, born FROM people ORDER BY id")); got != want {
 			t.Errorf("csv import: %s", got)
 		}
-		if err := imp("id,name\n3,c\n1,duplicate\n", req); err == nil || !strings.Contains(err.Error(), "Nothing was imported") {
+		if err := imp("id,name\n3,c\n1,duplicate\n", req); err == nil || !strings.HasPrefix(err.Error(), "Rows 1 to 2: ") || !strings.HasSuffix(err.Error(), "\nNothing was imported.") {
 			t.Errorf("got %v", err)
 		}
-		if err := imp("id,nope\n3,c\n", req); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		if err := imp("id,nope\n3,c\n", req); err == nil || !strings.HasPrefix(err.Error(), `The table has no column named "nope". `) {
 			t.Errorf("got %v", err)
 		}
 		if n := cellText(run(t, s, "SELECT count(*) FROM people").Rows[0][0]); n != "2" {
@@ -600,6 +604,18 @@ func TestImportFailures(t *testing.T) {
 			t.Errorf("csv export: %q", csv)
 		}
 	})
+}
+
+func TestAppliedBefore(t *testing.T) {
+	for n, want := range map[int64]string{
+		0: "Nothing was imported.",
+		1: "The statement before it was already applied, because this database cannot undo it.",
+		2: "The 2 statements before it were already applied, because this database cannot undo them.",
+	} {
+		if got := appliedBefore(n); got != want {
+			t.Errorf("%d: got %q", n, got)
+		}
+	}
 }
 
 func TestFailedExportKeepsTheOldFile(t *testing.T) {

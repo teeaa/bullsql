@@ -103,7 +103,7 @@ func (c *sqlConn) Apply(ctx context.Context, stmts []string) error {
 	for i, stmt := range stmts {
 		rows, err := run(stmt)
 		if err == nil && stmt == check && rows > broken {
-			err = errors.New("the change would leave rows whose foreign key points to nothing")
+			err = errors.New("The change would leave rows whose foreign key points to nothing.")
 		}
 		if err != nil && !c.dialect.undoesTableChanges() && i > 0 {
 			return fmt.Errorf("%w\nStatement %d of %d failed. This database cannot undo the ones before it.", err, i+1, len(stmts))
