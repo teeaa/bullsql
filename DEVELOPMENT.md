@@ -7,7 +7,7 @@ BullSQL is written in Go with [Wails 3](https://v3.wails.io). Its interface uses
 You need Go 1.27, a C compiler (DuckDB is written in C++), [Task](https://taskfile.dev) 3.53.1 or newer, and the Wails command line tool:
 
 ```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.3.0-nightly.20261231
 ```
 
 ```bash
