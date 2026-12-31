@@ -23,7 +23,7 @@ type Column struct {
 type Result struct {
 	Statement  string
 	Columns    []Column
-	Rows       [][]any // nil, bool, int64, float64, json.Number, json.RawMessage, string or []byte
+	Rows       [][]any // nil, bool, int64, float64, json.Number, json.RawMessage, string or []byte. Not nil after a search that has no columns
 	Truncated  bool
 	Affected   int64 // -1 if the database does not say
 	DurationMS int64

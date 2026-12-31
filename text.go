@@ -70,7 +70,7 @@ func count(n int64, one string) string {
 func summary(r *db.ResultView) string {
 	var out string
 	switch {
-	case len(r.Columns) > 0:
+	case len(r.Columns) > 0 || r.Rows != nil: // MongoDB and DynamoDB have no columns without rows
 		out = count(int64(len(r.Rows)), "row") + " returned"
 	case r.Affected < 0:
 		out = "Done"

@@ -474,7 +474,7 @@ func mongoColumns(docs []bson.D) []Column {
 
 // documents fills in the result. A field that is missing looks like one that is null.
 func (r *Result) documents(docs []bson.D) error {
-	r.Columns = mongoColumns(docs)
+	r.Columns, r.Rows = mongoColumns(docs), make([][]any, 0, len(docs))
 	for _, doc := range docs {
 		row, err := mongoRow(doc, r.Columns)
 		if err != nil {

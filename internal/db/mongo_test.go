@@ -186,6 +186,10 @@ func TestMongoRun(t *testing.T) {
 		t.Errorf("exactly the limit: %v %+v", err, r)
 	}
 
+	if r := run(t, s, `db.t.find({name: "nobody"})`); r.Rows == nil || len(r.Rows) != 0 {
+		t.Errorf("a search without matches: %+v", r)
+	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute) // the app sets a deadline, which changes what the driver sends
 	defer cancel()
 	schemas, err := m.Schema(ctx)
@@ -210,6 +214,13 @@ func TestMongoRun(t *testing.T) {
 	}
 	req.OrderBy, req.Desc, req.Offset = "_id", true, 0
 	if r, err := s.Browse(t.Context(), req); err != nil || cellText(r.Rows[0][0]) != "9" {
+		t.Errorf("%v %+v", err, r)
+	}
+}
+
+func TestMongoSearchWithoutMatches(t *testing.T) {
+	var r Result
+	if err := r.documents(nil); err != nil || r.Rows == nil || len(r.Rows) != 0 {
 		t.Errorf("%v %+v", err, r)
 	}
 }
