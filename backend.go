@@ -96,6 +96,7 @@ func (b *Backend) SaveConnection(c db.Connection, password *string) (db.Connecti
 	if moves {
 		b.Disconnect(c.ID)
 	}
+	b.changed()
 	return c, nil
 }
 
@@ -114,6 +115,7 @@ func (b *Backend) OrderConnections(ids []string) error { return b.store.OrderCon
 
 func (b *Backend) DeleteConnection(id string) error {
 	b.Disconnect(id)
+	defer b.changed()
 	return b.store.DeleteConnection(id)
 }
 
@@ -168,7 +170,7 @@ func (b *Backend) Connect(ctx context.Context, id string) error {
 		conn.Close()
 		return errors.New("Cancelled.")
 	}
-	b.connectionsChanged()
+	b.changed()
 	return nil
 }
 
@@ -211,23 +213,24 @@ func (b *Backend) Disconnect(id string) {
 	}
 	if conn != nil {
 		conn.Close()
-		b.connectionsChanged()
+		b.changed()
 	}
 }
 
-// watch calls refresh on the thread of a window when a connection opens or closes, for as long as the window lives.
-func (b *Backend) watch(ui *fluidui.UI, refresh func()) {
+// watch calls reload on the thread of a window when a connection opens, closes or is edited, or the settings change,
+// for as long as the window lives.
+func (b *Backend) watch(ui *fluidui.UI, reload func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.watchers[ui] = refresh
+	b.watchers[ui] = reload
 }
 
-func (b *Backend) connectionsChanged() {
+func (b *Backend) changed() {
 	b.mu.Lock()
 	watchers := maps.Clone(b.watchers)
 	b.mu.Unlock()
-	for ui, refresh := range watchers {
-		if !ui.Post(refresh) { // the window has closed
+	for ui, reload := range watchers {
+		if !ui.Post(reload) { // the window has closed
 			b.mu.Lock()
 			delete(b.watchers, ui)
 			b.mu.Unlock()
@@ -301,8 +304,12 @@ func (b *Backend) Unfinished(concerns func(tabID, connectionID string) bool) []s
 func (b *Backend) Tabs() store.Tabs         { return b.store.Tabs() }
 func (b *Backend) SaveTabs(tabs store.Tabs) { b.store.SaveTabs(tabs) }
 
-func (b *Backend) Settings() store.Settings            { return b.store.Settings() }
-func (b *Backend) SaveSettings(s store.Settings) error { return b.store.SaveSettings(s) }
+func (b *Backend) Settings() store.Settings { return b.store.Settings() }
+
+func (b *Backend) SaveSettings(s store.Settings) error {
+	defer b.changed()
+	return b.store.SaveSettings(s)
+}
 
 // Damaged says which files were damaged at startup and moved aside, or is nil.
 func (b *Backend) Damaged() error { return b.store.Damaged }

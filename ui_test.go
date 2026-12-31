@@ -315,6 +315,27 @@ func TestARenamedQueryNamesItsResults(t *testing.T) {
 	}
 }
 
+func TestAnotherWindowFollowsConnectionsAndSettings(t *testing.T) {
+	b, c := newTestBackend(t)
+	a, other := openApp(t, b), openApp(t, b)
+	c.Color, c.Emphasize = "red", true
+	if _, err := b.SaveConnection(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.changeSettings(func(s *store.Settings) { s.ConfirmRisky, s.Theme = false, "dark" })
+	settle(t, other)
+	if !emphasized(other.connection(c.ID)) || other.settings != a.settings {
+		t.Errorf("got %+v with %+v", other.connection(c.ID), other.settings)
+	}
+	if err := b.DeleteConnection(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, other)
+	if other.connection(c.ID).ID != "" {
+		t.Error("the deleted connection is still there")
+	}
+}
+
 func TestDeleteKeepsTheOnlyResult(t *testing.T) {
 	b, c := newTestBackend(t)
 	a := openApp(t, b)

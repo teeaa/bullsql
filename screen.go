@@ -107,7 +107,7 @@ func (s *screen) root(content fluidui.Element) fluidui.Element {
 
 func (s *screen) start(ui *fluidui.UI, start func()) {
 	s.ui = ui
-	s.b.watch(ui, s.refresh)
+	s.b.watch(ui, s.reload)
 	s.applyLook()
 	start()
 	s.render()
@@ -310,6 +310,16 @@ func (s *screen) connection(id string) db.Connection {
 		}
 	}
 	return db.Connection{}
+}
+
+// reload follows what any window changed about connections and settings.
+func (s *screen) reload() {
+	before := s.settings
+	s.settings = s.b.Settings()
+	if s.settings.Theme != before.Theme || s.settings.Density != before.Density {
+		s.applyLook()
+	}
+	s.reloadConnections()
 }
 
 func (s *screen) reloadConnections() {
