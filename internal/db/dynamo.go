@@ -133,7 +133,7 @@ func (d *dynamoConn) Run(ctx context.Context, stmt string, limit int) (*Result, 
 	in := &dynamodb.ExecuteStatementInput{Statement: &query, ReturnConsumedCapacity: types.ReturnConsumedCapacityTotal}
 	isSelect := firstWord(query) == "SELECT"
 	if isSelect && limit > 0 {
-		in.Limit = aws.Int32(int32(limit))
+		in.Limit = aws.Int32(int32(limit) + 1) // one more tells whether there are more
 	}
 	var items []map[string]types.AttributeValue
 	var units float64

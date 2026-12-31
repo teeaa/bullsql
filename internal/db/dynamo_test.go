@@ -50,6 +50,9 @@ INSERT INTO "src" VALUE {'pk': 'a', 'n': 12345678901234567890123, 'nested': {'l'
 	if r, err := d.Run(t.Context(), "SELECT * FROM src", 10); err != nil || len(r.Rows) != 10 || !r.Truncated {
 		t.Errorf("limit: %v %+v", err, r)
 	}
+	if r, err := d.Run(t.Context(), "SELECT * FROM src", 30); err != nil || len(r.Rows) != 30 || r.Truncated {
+		t.Errorf("a limit of all there is: %v %d rows, truncated: %v", err, len(r.Rows), r.Truncated)
+	}
 	if r := run(t, d.Session(), "SELECT * FROM src"); len(r.Rows) != 30 || r.Truncated {
 		t.Errorf("all: %d rows", len(r.Rows))
 	}
