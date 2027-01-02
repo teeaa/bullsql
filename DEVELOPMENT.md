@@ -1,5 +1,7 @@
 # Developing BullSQL
 
+[docs/architecture.md](docs/architecture.md) shows how the app is built, with diagrams.
+
 ## Run it
 
 BullSQL is written in Go with [Wails 3](https://v3.wails.io). Its interface uses FluidUI, the experimental toolkit in Wails that draws on the GPU, so there is no web frontend. [WAILS3_2-MIGRATION.md](WAILS3_2-MIGRATION.md) explains how it works and what to watch out for.
