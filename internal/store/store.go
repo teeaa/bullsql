@@ -47,6 +47,7 @@ type Settings struct {
 	RowLimit       int    `json:"rowLimit"`    // of queries; 0 for none
 	PageSize       int    `json:"pageSize"`    // when browsing a table; 0 for every row
 	Notify         bool   `json:"notify"`      // when a long query ends in the background
+	NotifyAfter    int    `json:"notifyAfter"` // how many seconds make a query long
 	ConfirmRisky   bool   `json:"confirmRisky"`
 	ConnectionSort string `json:"connectionSort"` // user, created or used
 }
@@ -76,7 +77,7 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{dir: dir, OnError: func(error) {}, OnUse: func() {}, connections: []db.Connection{}, tabs: Tabs{Tabs: []Tab{}},
-		settings: Settings{Theme: "system", Density: "compact", FontSize: 13, SyntaxTheme: "default", RowLimit: 1000, PageSize: 1000, ConfirmRisky: true, ConnectionSort: "user"}}
+		settings: Settings{Theme: "system", Density: "compact", FontSize: 13, SyntaxTheme: "default", RowLimit: 1000, PageSize: 1000, NotifyAfter: 10, ConfirmRisky: true, ConnectionSort: "user"}}
 	load(s, "connections.json", &s.connections)
 	load(s, "settings.json", &s.settings)
 	load(s, "tabs.json", &s.tabs)
@@ -242,6 +243,9 @@ func (s *Store) Settings() Settings {
 func (s *Store) SaveSettings(settings Settings) error {
 	if settings.RowLimit < 0 || settings.PageSize < 0 || settings.FontSize < 1 {
 		return errors.New("Limits cannot be negative, and the text size must be at least 1.")
+	}
+	if settings.NotifyAfter < 1 {
+		return errors.New("The time before a notification must be at least 1 second.")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

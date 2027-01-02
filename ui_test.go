@@ -545,6 +545,32 @@ func TestSettingsOpenOnce(t *testing.T) {
 	}
 }
 
+func TestChoosingWhenToNotify(t *testing.T) {
+	b, _ := newTestBackend(t)
+	a := openApp(t, b)
+	a.openSettings()
+	settle(t, a)
+	const input = "dialog1-after::input"
+	a.must(a.ui.Focus(input))
+	a.must(a.ui.SetSelection(input, 0, 9))
+	a.ui.TextInput("45")
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	if got := b.Settings().NotifyAfter; got != 45 {
+		t.Fatalf("typing 45 saved %d", got)
+	}
+	for took, want := range map[time.Duration]bool{44 * time.Second: false, 45 * time.Second: true, time.Minute: true} {
+		if got := ranLong(took, b.Settings()); got != want {
+			t.Errorf("after %v: %v", took, got)
+		}
+	}
+	a.must(a.ui.SetSelection(input, 0, 9))
+	a.ui.TextInput("0")
+	a.ui.KeyDown(fluidui.KeyEnter, false)
+	if got := b.Settings().NotifyAfter; got != 1 {
+		t.Errorf("typing 0 saved %d", got)
+	}
+}
+
 func TestShowingAWholeValue(t *testing.T) {
 	b, c := newTestBackend(t)
 	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
@@ -1587,6 +1613,90 @@ func TestTheEditorFollowsTheLanguage(t *testing.T) {
 	if after := language(); before != syntax.SQL || after != syntax.JavaScript {
 		t.Errorf("got %v, then %v", before, after)
 	}
+}
+
+// marked returns the text that the editor of a query marks, with " + " between several.
+func marked(a *app, q *queryTab) string {
+	w, _ := a.ui.Lookup(q.editor.id)
+	q.editor.mark(w)
+	var out []string
+	for _, m := range w.TextHighlights {
+		out = append(out, string([]rune(w.Text)[m.Start:m.End]))
+	}
+	return strings.Join(out, " + ")
+}
+
+func TestTheQueryThatWillRunIsMarked(t *testing.T) {
+	b, c := newTestBackend(t)
+	redis, err := b.SaveConnection(db.Connection{Engine: db.Redis, Host: "localhost", Port: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dynamo, err := b.SaveConnection(db.Connection{Engine: db.Dynamo, Region: "eu-west-1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	// "|" marks the cursor, and two of them a selection.
+	for _, tc := range []struct {
+		c          db.Connection
+		text, want string
+	}{
+		{c, "SELECT 1; SELE|CT 2", "SELECT 2"},
+		{c, "SELECT 1;| SELECT 2", "SELECT 1"},
+		{c, "SELECT 1;\n\n|\n\nSELECT 2;", "SELECT 1"},
+		{c, "-- about| it\nSELECT 1\n  FROM t;\n", "SELECT 1\n  FROM t"},
+		{c, "SELECT '😀'; SELECT| 2  \n\n", "SELECT 2"},
+		{c, "SELECT |1; SELECT| 2", ""},
+		{c, "|", ""},
+		{redis, "GET a\nGET| b\nGET c", "GET b"},
+		{redis, "SET a 😀\n-- note\nGET a|\n\nGET b", "GET a"},
+		{dynamo, "SELECT * FROM a;\nSELECT * FROM| b", "SELECT * FROM b"},
+	} {
+		parts := strings.Split(tc.text, "|")
+		q := openedQuery(t, a, tc.c, strings.Join(parts, ""))
+		from := len([]rune(parts[0]))
+		to := from
+		if len(parts) == 3 {
+			to += len([]rune(parts[1]))
+		}
+		a.must(a.ui.SetSelection(q.editor.id, from, to))
+		if got := marked(a, q); got != tc.want {
+			t.Errorf("%q: marked %q, want %q", tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestTheMarkFollowsTheCursorTextAndConnection(t *testing.T) {
+	b, c := newTestBackend(t)
+	redis, err := b.SaveConnection(db.Connection{Engine: db.Redis, Host: "localhost", Port: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "SELECT 1;\nSELECT 2")
+	expect := func(what, want string) {
+		t.Helper()
+		if got := marked(a, q); got != want {
+			t.Errorf("%s: marked %q, want %q", what, got, want)
+		}
+	}
+	a.must(a.ui.SetSelection(q.editor.id, 0, 0))
+	expect("at the start", "SELECT 1")
+	a.must(a.ui.SetSelection(q.editor.id, 18, 18))
+	expect("after moving", "SELECT 2")
+	q.run(false)
+	wait(t, a, "the result", func() bool { return q.shown().grid != nil })
+	expect("after running", q.shown().grid.result.Statement)
+	a.must(a.ui.Focus(q.editor.id))
+	a.ui.TextInput("3")
+	expect("after typing", "SELECT 23")
+	a.must(a.ui.SetSelection(q.editor.id, 0, 19))
+	expect("with everything selected", "")
+	a.must(a.ui.SetSelection(q.editor.id, 0, 0))
+	q.moveTo(redis.ID)
+	wait(t, a, "the other connection", func() bool { return q.tab.ConnectionID == redis.ID })
+	expect("on Redis, where the line ends it", "SELECT 1;")
 }
 
 func TestARunningQueryShowsItsTime(t *testing.T) {

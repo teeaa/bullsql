@@ -95,7 +95,7 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 | ID | For | Steps | Expected |
 |---|---|---|---|
 | A20 | All | Run all of the engine's file in `docs/example-queries` | Every statement works |
-| A21 | All | Put the cursor in one of several statements and press ⌘Enter | Only that one runs. With a selection, only the selection runs |
+| A21 | All | Put the cursor in one of several statements and press ⌘Enter | Only that one runs, and it has a faint tint before. With a selection, only the selection runs, and nothing is tinted |
 | A22 | All | Run a good statement, a wrong one and a good one with ⇧⌘Enter | The first runs, the second shows its error, and “1 later statement did not run.” |
 | A23 | All but DynamoDB | Run something slow and press **Cancel** | “Cancelled.” within a second, and the next query works. On MySQL use a heavy join, because `SLEEP()` returns normally when it is stopped |
 | A24 | All but DynamoDB, whose samples are too small | Run a query with more rows than the row limit | “1,000 rows returned, more available” |
@@ -190,7 +190,7 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 | B43 | Row limit: each value and **No limit**; the limit of one tab | The result stops there. The tab's own limit applies only to that tab |
 | B44 | Rows per page: each value | An opened table loads that many |
 | B45 | Turn off **Warn before risky queries**, run a `DELETE` on a test table, turn it on | No question, then a question again |
-| B46 | Turn on **Notify when long queries finish**, run a query of 11 seconds with another app in front, then with BullSQL in front | A notification for the first, none for the second. |
+| B46 | Turn on **Notify when long queries finish**, run a query of 11 seconds with another app in front, then with BullSQL in front. Set **Notify after** to 3 seconds and run one of 5 seconds with another app in front | A notification for the first and the last, none for the second. |
 
 ### Native parts
 

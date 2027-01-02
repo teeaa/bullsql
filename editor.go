@@ -51,7 +51,11 @@ type editor struct {
 	replace   int // characters before it that a suggestion replaces
 	chosen    int
 	putting   bool
-	tabLeaves bool // Escape was pressed, so that the keyboard can get out
+	tabLeaves bool     // Escape was pressed, so that the keyboard can get out
+	split     struct { // the queries in a text, as splitting a long one again each time the cursor moves is slow
+		engine, text string
+		found        []db.Statement
+	}
 }
 
 func (e *editor) build(text string) fluidui.Element {
@@ -61,6 +65,12 @@ func (e *editor) build(text string) fluidui.Element {
 	area.Widget.OnKey = e.key
 	area.Widget.PaintFrame = func(r *fluidui.Renderer, w *fluidui.Widget, state fluidui.ControlState) bool {
 		r.Fill(w.Bounds, 0, r.Theme.Background)
+		if e.mark(w) { // the toolkit marks text in this colour, and would make it look selected
+			r.Theme.Primary = color.NRGBA{R: 0x02, G: 0x67, B: 0xc7, A: 90}
+			if r.Theme.Dark { // the editor can be dark while the app is light
+				r.Theme.Primary = color.NRGBA{R: 0x53, G: 0xa3, B: 0xf2, A: 130}
+			}
+		}
 		return true
 	}
 	changed := area.Widget.OnEvent
@@ -107,6 +117,23 @@ func (e *editor) look() {
 func (e *editor) selection() (from, to int) {
 	a, b, _ := e.ui.Selection(e.id)
 	return min(a, b), max(a, b)
+}
+
+// mark marks the query under the cursor, which is the one that runs, and says whether there is one. A selection shows
+// by itself what runs. It is called whenever the editor is drawn, because the toolkit does not tell when the cursor moves.
+func (e *editor) mark(w *fluidui.Widget) bool {
+	w.TextHighlights = nil
+	from, to := e.selection()
+	if from != to {
+		return false
+	}
+	if engine := e.engine(); e.split.engine != engine || e.split.text != w.Text {
+		e.split.engine, e.split.text, e.split.found = engine, w.Text, db.Split(engine, w.Text)
+	}
+	for _, s := range db.UnderCursor(e.split.found, w.Text, from) {
+		w.TextHighlights = append(w.TextHighlights, fluidui.TextHighlight{Start: s.Start, End: s.From + len([]rune(s.Text))})
+	}
+	return len(w.TextHighlights) > 0
 }
 
 // put replaces part of the text and selects from and to in the result. It can be undone.

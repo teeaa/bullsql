@@ -336,6 +336,10 @@ func (a *app) openSettings() {
 			return fluidui.FlexColumn(append([]fluidui.Element{fluidui.Text(title).Weight(600)}, rows...)...).Gap(8).Fluid()
 		}
 		s := a.settings
+		height := 28.0 // of the other controls, see theme. A number input does not follow it.
+		if s.Density == "comfortable" {
+			height += 6
+		}
 		return []fluidui.Element{
 			group("Appearance",
 				pick("-theme", "Theme", "", s.Theme, []option{{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}}, func(v string) { set(func(s *store.Settings) { s.Theme = v }) }),
@@ -349,7 +353,7 @@ func (a *app) openSettings() {
 				number("-page", "Rows per page", "When you open a table", s.PageSize, rows(100, 500, 1000, 5000), func(n int) { set(func(s *store.Settings) { s.PageSize = n }) })),
 			group("Queries",
 				tick("-risky", "Warn before risky queries", "UPDATE or DELETE without WHERE, DROP, TRUNCATE, and importing SQL files", s.ConfirmRisky, func(on bool) { set(func(s *store.Settings) { s.ConfirmRisky = on }) }),
-				tick("-notify", "Notify when long queries finish", "After 10 seconds or more, while BullSQL is in the background", s.Notify, func(on bool) {
+				tick("-notify", "Notify when long queries finish", "While BullSQL is in the background", s.Notify, func(on bool) {
 					a.notifyAsks++
 					ask := a.notifyAsks
 					go func() { // the system may ask first
@@ -371,7 +375,11 @@ func (a *app) openSettings() {
 							set(func(s *store.Settings) { s.Notify = on })
 						})
 					}()
-				})),
+				}),
+				row("-after::input", "Notify after", "How long a query has to run", fluidui.NewNumberInput(fluidui.NumberInputOptions{
+					Label: "Seconds before a notification", Suffix: "seconds", Value: fluidui.NumberValue{Number: float64(s.NotifyAfter)}, Min: fluidui.NumberLimit(1), Max: fluidui.NumberLimit(86400),
+					OnCommit: func(v fluidui.NumberValue) { set(func(s *store.Settings) { s.NotifyAfter = int(v.Number) }) },
+				}).ID(id+"-after").Width(fluidui.Px(150)).Height(fluidui.Px(height)))),
 		}
 	})
 }

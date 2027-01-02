@@ -36,7 +36,7 @@ Press a connection in the sidebar to connect or disconnect. A green dot marks th
 
 ### Run one, some or all
 
-Run the query under the cursor, the selected ones or the whole script. Each query gets its own result tab. Open tabs and their queries are still there the next time you start the app.
+Run the query under the cursor, the selected ones or the whole script. A faint tint marks the query under the cursor, so you see what will run. Each query gets its own result tab. Open tabs and their queries are still there the next time you start the app.
 
 ### Suggestions that know your tables
 
@@ -98,7 +98,7 @@ SQLite and MongoDB have views but no functions, Redis has functions but no views
 - **Import and export:** save all tables or a chosen few as SQL, or a single table as CSV, and load them back. DynamoDB tables and MongoDB collections use JSON.
 - **Search:** filter the tables of all connected databases at once, by table name or also by column.
 - **Formatting:** right-click a query to tidy up its layout or put its keywords in capitals.
-- **Notifications:** turn them on in Settings to hear when a long query finishes while you are in another app.
+- **Notifications:** turn them on in Settings to hear when a long query finishes while you are in another app, and choose how many seconds make it long.
 - **Passwords:** they stay in the system keychain, never in a file.
 
 ## Themes

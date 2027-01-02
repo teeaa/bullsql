@@ -121,22 +121,26 @@ func pick(engine, text string, from, to int, all bool) []Statement {
 	if from != to {
 		return Split(engine, slice(text, from, to))
 	}
-	stmts := Split(engine, text)
+	return UnderCursor(Split(engine, text), text, from)
+}
+
+// UnderCursor returns the one of the statements in text that runs when the cursor is at this character, or none.
+func UnderCursor(stmts []Statement, text string, at int) []Statement {
 	best := -1
 	for i, s := range stmts {
-		if from >= s.Start && from <= s.To {
+		if at >= s.Start && at <= s.To {
 			return stmts[i : i+1]
 		}
-		if s.To < from {
+		if s.To < at {
 			best = i
 		}
 	}
 	// Between statements: one ending earlier on this line wins over a comment
 	// that belongs to the next statement.
-	if best >= 0 && !strings.Contains(slice(text, stmts[best].To, from), "\n") {
+	if best >= 0 && !strings.Contains(slice(text, stmts[best].To, at), "\n") {
 		return stmts[best : best+1]
 	}
-	if next := best + 1; next < len(stmts) && (from >= stmts[next].From || best < 0) {
+	if next := best + 1; next < len(stmts) && (at >= stmts[next].From || best < 0) {
 		return stmts[next : next+1]
 	}
 	if best >= 0 {
