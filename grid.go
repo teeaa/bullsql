@@ -655,14 +655,15 @@ func (g *grid) modify(row int) {
 		g.post(func() {
 			g.modifying = false
 			_, shown := g.ui.Lookup(g.id)
-			if _, gone := g.b.Result(id); gone != nil || !shown { // closed or replaced in the meantime
+			held, gone := g.b.result(id)
+			if gone != nil || !shown { // closed or replaced in the meantime
 				return
 			}
 			if err != nil {
 				g.fail(err)
 				return
 			}
-			g.editRow(id, row, fields, func(result *db.ResultView) {
+			g.editRow(id, g.connection(held.connectionID), row, fields, func(result *db.ResultView) {
 				g.result, g.texts = result, nil
 				g.say("Saved the change")
 			}, g.focus)
@@ -670,8 +671,9 @@ func (g *grid) modify(row int) {
 	}()
 }
 
-// editRow edits one row. Nothing reaches the database before the commit button is pressed.
-func (s *screen) editRow(resultID string, row int, fields []db.Field, onSaved func(*db.ResultView), onClose func()) {
+// editRow edits one row. Nothing reaches the database before the commit button is pressed. It names the connection of
+// the result, because that of the query above can be another one by now.
+func (s *screen) editRow(resultID string, c db.Connection, row int, fields []db.Field, onSaved func(*db.ResultView), onClose func()) {
 	edits := map[int]*string{} // only what differs from the database
 	busy, problem := false, ""
 	focus := ""
@@ -719,7 +721,7 @@ func (s *screen) editRow(resultID string, row int, fields []db.Field, onSaved fu
 	if focus != "" {
 		focus = "dialog" + strconv.Itoa(s.dialogs+1) + "-" + focus
 	}
-	redraw = s.dialog(dialogOptions{title: "Modify row", description: "Nothing changes in the database until you press Commit.", width: 672, focus: focus, stay: true,
+	redraw = s.dialog(dialogOptions{title: "Modify a row on “" + c.Name + "”", description: "Nothing changes in the database until you press Commit.", width: 672, focus: focus, stay: true,
 		busy: func() bool { return busy }, onClose: onClose}, func(id string, closeDialog func()) []fluidui.Element {
 		commit := func() {
 			if busy || len(edits) == 0 {

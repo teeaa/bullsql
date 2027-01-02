@@ -458,6 +458,45 @@ func TestEditingARowCommitsOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+// The dropdown can be on another connection by then, and with it the banner and the frame.
+func TestModifyingAnOldResultNamesTheConnectionItChanges(t *testing.T) {
+	b, c := newTestBackend(t)
+	c.Name = "Production"
+	if _, err := b.SaveConnection(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	other, err := b.SaveConnection(db.Connection{Name: "Testing", Engine: db.SQLite, File: newFile(t)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect(t, b, other)
+	for _, c := range []db.Connection{c, other} {
+		runSQL(t, b, "setup"+c.ID, c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+		runSQL(t, b, "setup"+c.ID, c.ID, "INSERT INTO t VALUES (1, 'x')")
+	}
+	a := openApp(t, b)
+	q := openedQuery(t, a, c, "SELECT * FROM t")
+	q.run(false)
+	wait(t, a, "the result", func() bool { return q.shown().grid != nil })
+	q.moveTo(other.ID)
+	wait(t, a, "the other connection", func() bool { return q.tab.ConnectionID == other.ID })
+
+	q.shown().grid.modify(0)
+	wait(t, a, "the form", func() bool { _, ok := a.ui.Lookup("dialog1-1"); return ok })
+	if !shows(a, "Modify a row on “Production”") {
+		t.Error("the form does not name the connection it changes")
+	}
+	click(t, a, "dialog1-1-null")
+	click(t, a, "dialog1-commit")
+	wait(t, a, "the commit", func() bool { _, ok := a.ui.Lookup("dialog1"); return !ok })
+	if got := rows(t, b, c, "SELECT a FROM t")[0][0]; got != nil {
+		t.Errorf("the named connection still has %q", *got)
+	}
+	if got := runSQL(t, b, "check other", other.ID, "SELECT a FROM t").Text(0)[0]; got == nil || *got != "x" {
+		t.Error("it changed the other connection")
+	}
+}
+
 func TestModifyingARowTwiceOrAfterItWent(t *testing.T) {
 	b, c := newTestBackend(t)
 	runSQL(t, b, "setup", c.ID, "CREATE TABLE t (id INTEGER PRIMARY KEY)")

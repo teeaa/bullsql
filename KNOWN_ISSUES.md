@@ -112,6 +112,7 @@ docker exec bullsql-postgres-1 psql -U postgres -d e2e -c 'select * from ed'
 | A33 | Same, not DuckDB | Open the row, change it from outside, then commit | “This row was changed or deleted after the query ran.” Nothing is overwritten |
 | A34 | SQL | Try results without the key, from a table without a key, and with joins, aggregates or renamed columns | A message says why it can't be modified |
 | A35 | Redis | Modify a row of `session:*`, `user:*` and `cart:*` | A string opens with only its value editable, and keeps its time to live. A hash points to `HGETALL`. A list can't be modified here |
+| A36 | Same as A30 | Run a query on one connection, choose another in the dropdown, then modify a row of the old result | The title names the connection that the result came from, and only that database changes |
 
 ### Table designer (SQL)
 

@@ -32,7 +32,7 @@ task test -- -run TestSplit
 
 ## Shared code
 
-Building, testing and releasing come from wails-shared, and so do the Go packages `files`, `dialogs`, `menus`, `about`, `draw` and `uitest`. Before you change any of them, or add something another Wails app could use, read https://raw.githubusercontent.com/teeaa/wails-shared/v0.0.1/README.md
+Building, testing and releasing come from wails-shared, and so do the Go packages `files`, `dialogs`, `menus`, `about`, `draw` and `uitest`. Before you change any of them, or add something another Wails app could use, read https://raw.githubusercontent.com/teeaa/wails-shared/v0.1.0/README.md
 
 - **Ask the user before you replace or change shared code.** Without their approval of that specific change, do not override, copy or reimplement a task, workflow or Go package of wails-shared in this repository, and do not edit wails-shared itself. If the shared version does not fit, stop and say what is missing and whether you would solve it there or only here.
 - Run everything through `task`; `task --list` shows the commands. Do not use `wails3 build`, `wails3 package` or `wails3 task`.
