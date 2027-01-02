@@ -14,7 +14,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/redis/go-redis/v9 v9.24.1
-	github.com/teeaa/wails-shared v0.0.1
+	github.com/teeaa/wails-shared v0.1.0
 	github.com/wailsapp/wails/v3 v3.3.0-nightly.20261231
 	github.com/zalando/go-keyring v0.2.9
 	go.mongodb.org/mongo-driver/v2 v2.11.0
