@@ -68,7 +68,7 @@ Write Redis commands in the same editor, one on each line. The sidebar groups ke
 
 ### Edit a row
 
-Right-click a row and choose **Modify…**. Nothing reaches the database until you commit, and if someone else changed the same value in the meantime, BullSQL tells you instead of overwriting it.
+Right-click a row and choose **Modify…**. The dialog names the connection it changes. Nothing reaches the database until you commit, and if someone else changed the same value in the meantime, BullSQL tells you instead of overwriting it.
 
 <p align="center">
   <img width="600" alt="Dialog for changing a row, with one edited field highlighted" src="assets/edit-row.png" />
@@ -117,6 +117,8 @@ Download the latest version from [Releases](https://github.com/teeaa/bullsql/rel
 | Windows (x64) | `bullsql.exe` |
 
 Only macOS has been tested.
+
+BullSQL is free and comes without any warranty. Keep backups of data you care about, and try risky changes on a test database first. See [License](#license).
 
 Next to each file is its SHA-256 checksum, in a file that ends in `.sha256`. To check a download, put both in the same folder and run this there:
 
@@ -186,3 +188,7 @@ The app is not signed with an Apple developer certificate, so macOS blocks it th
 ## Development
 
 To build BullSQL yourself or change it, see [DEVELOPMENT.md](DEVELOPMENT.md).
+
+## License
+
+[MIT](LICENSE). In short: you may use, change and share BullSQL freely, but it is provided as it is, and its author is not liable for lost data or any other damage.
